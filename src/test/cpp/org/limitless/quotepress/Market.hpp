@@ -63,6 +63,7 @@ struct Market
 {
     std::string name;
     std::vector<double> trades; // each key's share
+    std::size_t popular = 0;    // the first so many dominate
 };
 
 /** The first keys have a given share of the trades between them, falling as 1 / rank; the others have the rest, alike.
@@ -81,7 +82,7 @@ inline Market concentrated(std::string name, const std::size_t top, const double
     {
         trades[key] *= key < top ? share / topSum : (1.0 - share) / restSum;
     }
-    return { std::move(name), std::move(trades) };
+    return { std::move(name), std::move(trades), top };
 }
 
 } // namespace org::limitless::quotepress

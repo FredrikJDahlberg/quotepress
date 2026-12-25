@@ -17,8 +17,8 @@ straight into the output.
   counts: each bucket, from the top, then has about half of the counts left. A dominant key gets a bucket of its own.
 - Keys are never sorted. A small table has the number of keys for each range of counts, so choosing new limits takes the
   same time for a thousand keys as for a million.
-- Each bucket has a share of the sends: what its keys would get at a rate proportional to the square root of their
-  counts, plus a reserve that all keys share alike. For this, every key counts one more than it was counted.
+- Each bucket has a share of the sends: what its keys would get at a rate proportional to their counts, plus a reserve
+  that all keys share alike. For this, every key counts one more than it was counted.
 - The bucket whose turn is earliest sends next, and its turn moves on by cost / share (weighted fair queueing). Keys
   within a bucket take turns. An idle bucket saves nothing up, and owes nothing for sending while no other had anything.
 
@@ -160,7 +160,7 @@ Counts that average more than `historyPerKey` are halved, also with limits that 
 | `limits` | none | The counts from which buckets 1, 2 and so on start; rounded to within about 6 % |
 | `buckets` | 10 | 1 to 64, if no limits are given |
 | `reserve` | 0.1 | A waiting key is sent within about keys / reserve sends if costs are equal; two to three times that while many keys change bucket |
-| `exponent` | 0.5 | 0 treats all keys alike, 1 shares by count |
+| `exponent` | 1 | 1 shares by count, 0 treats all keys alike. 0.5 gives the freshest data on average, but merges more of the popular keys' |
 | `growth` | 0.1 | A rebalance is due when counts have grown by this share |
 | `historyPerKey` | 100 | Counts are halved when they average more than this |
 
@@ -169,82 +169,87 @@ Counts that average more than `historyPerKey` are halved, also with limits that 
 Both simulations are of market data: the keys are instruments, and trades make them popular.
 
 `quotepress_simulation [seed]` compares ways of sharing the sends over 2,000 keys, with made-up updates and trades. Half
-of the updates follow the trades and half are spread evenly. Time is counted in sends. The age is for how long receivers
-had lacked a newer update of a key at the moment it traded. Here the updates are four times what can be sent (seed 1;
-the mean ages with seeds 2 and 3 are close):
+of the updates follow the trades and half are spread evenly. Time is counted in sends, and the load is updates per send.
+Each cell has, for seed 1:
 
-| | One key has 90 % of trades | Ten keys have 85 % | All alike |
-|---|---|---|---|
-| | mean age / longest wait | mean age / longest wait | mean age / longest wait |
-| Plain conflation | 518 / 1,137 | 525 / 1,166 | 568 / 1,564 |
-| By trades, 10 buckets | 112 / 7,928 | 177 / 9,656 | 644 / 8,955 |
-| Square root, 2 buckets | 52 / 1,211 | 269 / 1,222 | 574 / 1,976 |
-| Square root, 10 buckets | 33 / 2,369 | 74 / 2,454 | 585 / 4,298 |
-| Square root, limits 10 and 100 | 41 / 1,328 | 86 / 1,512 | 565 / 3,487 |
-| Square root, ten limits by a factor | 40 / 1,276 | 85 / 1,471 | 565 / 3,487 |
-| **Square root, limits from a past day** | **32 / 1,765** | **75 / 1,995** | **571 / 2,133** |
+1. how many of the dominant keys' updates were merged into newer ones,
+2. the mean age: for how long receivers had lacked a newer update of a key at the moment it traded,
+3. the longest that any key waited.
 
-With updates at half of what can be sent, but a burst of one for every key each 10,000 sends:
+One key has 90 % of the trades:
 
-| | One key has 90 % of trades | Ten keys have 85 % | All alike |
-|---|---|---|---|
-| | mean age / longest wait | mean age / longest wait | mean age / longest wait |
-| Plain conflation | 193 / 2,000 | 180 / 2,000 | 79 / 2,000 |
-| Square root, 2 buckets | 10 / 2,082 | 81 / 2,064 | 79 / 2,275 |
-| Square root, 10 buckets | 4 / 2,256 | 8 / 2,518 | 81 / 2,775 |
-| Square root, limits 10 and 100 | 5 / 2,177 | 8 / 2,327 | 79 / 2,198 |
-| Square root, limits from a past day | 4 / 2,478 | 8 / 2,521 | 78 / 2,571 |
+| | Load 1.2 | Load 2 | Load 4 | Bursts |
+|---|---|---|---|---|
+| Plain conflation | 49 % / 1.3 / 17 | 99 % / 74 / 250 | 100 % / 518 / 1,137 | 29 % / 193 / 2,000 |
+| **By count, limits 10 and 100** | 26 % / 1.7 / 517 | 41 % / 54 / 3,224 | 65 % / 144 / 6,601 | 8 % / 4.1 / 2,602 |
+| By count, 10 buckets | 27 % / 1.3 / 694 | 42 % / 41 / 4,167 | 65 % / 112 / 7,928 | 9 % / 3.0 / 2,757 |
+| By count, limits from a past day | 27 % / 1.2 / 705 | 42 % / 39 / 4,205 | 66 % / 113 / 7,945 | 9 % / 3.0 / 2,753 |
+| Square root, limits 10 and 100 | 52 % / 2.6 / 56 | 96 % / 15 / 502 | 98 % / 41 / 1,328 | 26 % / 4.9 / 2,177 |
+| Square root, 10 buckets | 53 % / 2.5 / 36 | 96 % / 14 / 526 | 98 % / 33 / 2,369 | 26 % / 4.4 / 2,256 |
 
-- Two fixed limits get most of the gain, with shorter longest waits than limits that follow the counts. Rising by a factor
-  does no better with ten buckets than 10 and 100 do with three.
-- Limits from a past day do as well as those that follow the counts, and better when all keys trade alike. Here the past
-  day had exactly the same shares of trades, which is the best case.
-- The longest wait varies between seeds when limits follow the counts: with ten dominant keys it was 11,569 with seed 2.
-- Two buckets that follow the counts are too few for ten dominant keys.
-- When all keys trade alike there is nothing to gain.
-- Without bursts and at loads up to 1, mean ages are under 3 sends whichever way is used, and plain conflation is often
-  slightly better. The longest wait can still be thousands of sends for limits that follow the counts.
-- At the opening, history more than halves the mean age (76 to 33). History that points at the wrong key is worse than
-  none (149).
+Ten keys have 85 %:
+
+| | Load 1.2 | Load 2 | Load 4 | Bursts |
+|---|---|---|---|---|
+| Plain conflation | 40 % / 2.4 / 41 | 96 % / 115 / 348 | 100 % / 525 / 1,166 | 24 % / 180 / 2,000 |
+| **By count, limits 10 and 100** | 11 % / 9.5 / 1,166 | 30 % / 116 / 5,095 | 64 % / 216 / 7,163 | 2 % / 6.7 / 2,700 |
+| By count, 10 buckets | 12 % / 8.3 / 1,989 | 31 % / 94 / 6,861 | 64 % / 177 / 9,656 | 2 % / 4.8 / 2,892 |
+| By count, limits from a past day | 12 % / 7.3 / 1,962 | 31 % / 94 / 6,833 | 64 % / 179 / 9,735 | 2 % / 4.5 / 2,884 |
+| Square root, limits 10 and 100 | 43 % / 4.0 / 84 | 89 % / 41 / 589 | 94 % / 86 / 1,512 | 16 % / 8.1 / 2,327 |
+| Square root, 10 buckets | 43 % / 4.3 / 101 | 89 % / 37 / 950 | 95 % / 74 / 2,454 | 16 % / 7.6 / 2,518 |
+
+Bursts are of an update for every key, each 10,000 sends, at a load of 0.5 otherwise.
+
+- **By count, the default, merges the least of what popular keys send.** At twice what can be sent, about 40 % for one
+  dominant key and 30 % for ten, and about 90 % or more with the others.
+- **The others pay for it when overloaded.** They wait for thousands of sends, and their trades make the mean age higher
+  than with the square root. At a load of 2, ten dominant keys and three buckets, it is no better than with plain conflation.
+- Set `exponent` to 0.5 if the average freshness of all data matters more than the popular keys.
+- Limits of 10 and 100 do as well for the dominant keys as ten buckets, with shorter longest waits.
+- When all keys trade alike there is nothing to gain. Limits that follow the counts then make for longer waits, up to
+  11,307 sends.
+- At the opening, history spares the dominant key: 65 % of its updates are merged, instead of 86 %. History that points at
+  the wrong key is worse than none (95 %).
 
 Updates of different sizes, every other key's seven times as large as those of the rest, at four times what can be sent.
-Mean ages, in sends of an average update:
+How many of the dominant keys' updates were merged / mean age, in sends of an average update:
 
-| | One key has 90 %, large updates | One key, small updates | Ten keys have 85 %, first large | Ten keys, first small |
+| | One key, large updates | One key, small updates | Ten keys, first large | Ten keys, first small |
 |---|---|---|---|---|
-| Plain conflation | 272 | 1,004 | 461 | 595 |
-| Charged by update | 20 | 66 | 66 | 86 |
-| Charged by the square root of the size | 23 | 60 | 67 | 84 |
-| Charged by size | 27 | 56 | 70 | 86 |
+| Plain conflation | 100 % / 272 | 100 % / 1,004 | 99 % / 461 | 100 % / 595 |
+| Charged by update | 68 % / 126 | 68 % / 66 | 64 % / 183 | 64 % / 182 |
+| Charged by the square root of the size | 71 % / 95 | 65 % / 68 | 65 % / 172 | 64 % / 194 |
+| Charged by size | 73 % / 80 | 63 % / 72 | 66 % / 154 | 64 % / 184 |
 
-How updates are charged matters little for the age. Charge by size where the shares of bandwidth themselves matter.
+How updates are charged matters little for the merging. Charge by size where the shares of bandwidth themselves matter.
 
 ### Order books: buckets or a wheel
 
 `quotepress_book_simulation [seed]` has books of ten levels, whose messages grow while they wait. Ages are in what an
-average update takes if sent by itself. With limits 10 and 100, mean age / longest wait, seed 1:
+average update takes if sent by itself. By count with limits 10 and 100, mean age / longest wait, seed 1:
 
 | | Load 1 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
 | **One key has 90 % of trades** | | | | |
 | Plain conflation | 0.9 / 15 | 78 / 243 | 1,102 / 2,353 | 193 / 2,008 |
-| `Scheduler`, charged by update | 1.4 / 35 | 21 / 764 | 100 / 3,012 | 6 / 2,287 |
-| `Scheduler`, by size | 1.4 / 31 | 40 / 1,146 | 111 / 2,875 | 10 / 2,193 |
-| `WheelScheduler`, by update | 0.4 / 65 | 20 / 1,245 | 109 / 3,507 | 8 / 2,183 |
-| `WheelScheduler`, by size | 0.4 / 72 | 24 / 1,831 | 145 / 6,000 | 15 / 2,407 |
+| `Scheduler`, charged by update | 0.5 / 58 | 142 / 6,960 | 401 / 16,036 | 4.4 / 2,633 |
+| `Scheduler`, by size | 0.5 / 49 | 159 / 7,765 | 522 / 22,131 | 4.4 / 2,633 |
+| `WheelScheduler`, by update | 0.4 / 88 | 97 / 6,019 | 284 / 11,315 | 6.8 / 2,625 |
+| `WheelScheduler`, by size | 0.4 / 84 | 125 / 11,039 | 337 / 15,414 | 7.2 / 2,938 |
+| Square root, `Scheduler`, by update | 1.4 / 35 | 21 / 764 | 100 / 3,012 | 6.1 / 2,287 |
 | **Ten keys have 85 %** | | | | |
 | Plain conflation | 0.6 / 24 | 184 / 492 | 1,159 / 2,488 | 180 / 2,008 |
-| `Scheduler`, charged by update | 1.3 / 60 | 69 / 1,191 | 226 / 3,870 | 8 / 2,397 |
-| `Scheduler`, by size | 1.3 / 61 | 126 / 1,228 | 258 / 3,508 | 12 / 2,348 |
-| `WheelScheduler`, by update | 0.2 / 115 | 68 / 2,092 | 230 / 4,557 | 16 / 2,307 |
-| `WheelScheduler`, by size | 0.2 / 152 | 90 / 3,784 | 297 / 6,807 | 23 / 2,605 |
+| `Scheduler`, charged by update | 0.2 / 82 | 244 / 8,831 | 497 / 15,023 | 5.2 / 2,668 |
+| `Scheduler`, by size | 0.2 / 80 | 367 / 13,570 | 673 / 22,180 | 5.2 / 2,668 |
+| `WheelScheduler`, by update | 0.1 / 153 | 165 / 6,744 | 460 / 13,390 | 10 / 2,611 |
+| `WheelScheduler`, by size | 0.1 / 221 | 222 / 12,437 | 587 / 18,269 | 11 / 3,035 |
+| Square root, `Scheduler`, by update | 1.3 / 60 | 69 / 1,191 | 226 / 3,870 | 8.0 / 2,397 |
 
-- `Scheduler` charged by update is as good as any or better when overloaded, and in bursts. It is also the simplest.
-- The wheel is better when the load is just what can be sent. The ages are small then, whichever is used.
+- By count, books in general are older than with plain conflation at a load of 2, and fresher at 4 and in bursts. The mean
+  has the trades of all books, so it does not show what the dominant ones gain.
+- The wheel gives lower ages than the buckets when overloaded, and somewhat higher ones in bursts. It costs more per send.
 - The wheel's strength is precision: a test finds each key within 1 % of its share of the bytes, whatever the sizes.
-  Charged by size, a key with much to send waits longer for it, so its data is older.
-- Limits that follow the counts, charged by size, can make for very long waits with `Scheduler`: close to
-  20,000 when all keys trade alike.
+- Limits that follow the counts, charged by size, can make for very long waits: up to 38,223.
 
 The simulations do not cover `OutputLimit` and `RateLimit`. A test runs all three parts together.
 These are synthetic flows, not recorded ones. Try it on your own before relying on a setting.
@@ -255,18 +260,18 @@ These are synthetic flows, not recorded ones. Try it on your own before relying 
 
 | Keys | Buckets | Send, `Scheduler` | Send, `WheelScheduler` | Schedule a key that waits | Count | Rebalance |
 |---|---|---|---|---|---|---|
-| 1,000 | 2 | 10 ns | 40 ns | 2.1 ns | 8 ns | 4.3 µs |
-| 1,000 | 10 | 15 ns | 40 ns | 2.1 ns | 9 ns | 4.5 µs |
-| 1,000 | 20 | 15 ns | 40 ns | 2.2 ns | 9 ns | 4.6 µs |
-| 10,000 | 2 | 11 ns | 50 ns | 2.1 ns | 6 ns | 4.3 µs |
-| 10,000 | 10 | 16 ns | 50 ns | 2.1 ns | 8 ns | 4.4 µs |
-| 10,000 | 20 | 16 ns | 48 ns | 2.1 ns | 9 ns | 4.5 µs |
-| 100,000 | 2 | 11 ns | 61 ns | 2.1 ns | 5 ns | 4.2 µs |
-| 100,000 | 10 | 15 ns | 60 ns | 2.1 ns | 8 ns | 4.4 µs |
-| 100,000 | 20 | 16 ns | 64 ns | 2.1 ns | 8 ns | 4.5 µs |
-| 1,000,000 | 2 | 59 ns | 306 ns | 4.3 ns | 18 ns | 4.2 µs |
-| 1,000,000 | 10 | 23 ns | 298 ns | 3.7 ns | 25 ns | 4.5 µs |
-| 1,000,000 | 20 | 26 ns | 274 ns | 3.5 ns | 22 ns | 4.5 µs |
+| 1,000 | 2 | 11 ns | 38 ns | 2.1 ns | 8 ns | 4.1 µs |
+| 1,000 | 10 | 13 ns | 38 ns | 2.1 ns | 8 ns | 4.4 µs |
+| 1,000 | 20 | 13 ns | 39 ns | 2.1 ns | 8 ns | 4.4 µs |
+| 10,000 | 2 | 10 ns | 45 ns | 2.1 ns | 6 ns | 4.2 µs |
+| 10,000 | 10 | 14 ns | 43 ns | 2.1 ns | 8 ns | 4.3 µs |
+| 10,000 | 20 | 14 ns | 43 ns | 2.1 ns | 8 ns | 4.4 µs |
+| 100,000 | 2 | 10 ns | 52 ns | 2.1 ns | 5 ns | 4.5 µs |
+| 100,000 | 10 | 14 ns | 59 ns | 2.2 ns | 8 ns | 4.4 µs |
+| 100,000 | 20 | 13 ns | 49 ns | 2.1 ns | 8 ns | 4.5 µs |
+| 1,000,000 | 2 | 31 ns | 176 ns | 3.4 ns | 16 ns | 4.2 µs |
+| 1,000,000 | 10 | 17 ns | 120 ns | 3.5 ns | 21 ns | 4.4 µs |
+| 1,000,000 | 20 | 17 ns | 124 ns | 3.4 ns | 20 ns | 4.4 µs |
 
 A send is a `poll` of one key that has more to send, without making a message. Its time varies with memory more than with
 buckets. The wheel takes longer, because it moves keys between its levels.
@@ -275,8 +280,8 @@ The same with a message, of a quarter of the largest size up to all of it, for 1
 
 | Largest | `Scheduler`, written once into the output | `LatestMessages`, copied in and out | `AllMessages`, copied in and out |
 |---|---|---|---|
-| 64 bytes | 15 ns | 49 ns | 60 ns |
-| 1,100 bytes | 20 ns | 79 ns | 89 ns |
+| 64 bytes | 14 ns | 46 ns | 53 ns |
+| 1,100 bytes | 20 ns | 66 ns | 82 ns |
 
 ## Build
 

@@ -153,6 +153,7 @@ int main(const int argumentCount, const char* const* const arguments)
                                        concentrated("Ten keys have 85 %", 10, 0.85),
                                        { "All keys trade alike", std::vector(KEYS, 1.0 / KEYS) } };
     const Settings limits{ .limits = { 10, 100 } };
+    const Settings byRoot{ .limits = { 10, 100 }, .exponent = 0.5 };
     for (const auto& market : markets)
     {
         std::printf("\n%s\n%-8s %-26s %9s %9s %13s %7s\n", market.name.c_str(), "load", "", "mean age", "99 % age",
@@ -170,6 +171,8 @@ int main(const int argumentCount, const char* const* const arguments)
             show("plain conflation", false, Scheduler(KEYS, { .buckets = 1 }));
             show("buckets, by update", false, Scheduler(KEYS, limits));
             show("buckets, by size", true, Scheduler(KEYS, limits));
+            show("root, by update", false, Scheduler(KEYS, byRoot));
+            show("root, by size", true, Scheduler(KEYS, byRoot));
             show("wheel, by update", false, WheelScheduler(KEYS, limits));
             show("wheel, by size", true, WheelScheduler(KEYS, limits));
             show("buckets, 10, by size", true, Scheduler(KEYS));

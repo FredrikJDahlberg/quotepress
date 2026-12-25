@@ -26,8 +26,12 @@ struct Settings
      * limits follow the counts.
      */
     std::vector<double> limits = {};
-    double reserve = 0.1;       // the share of all sends that goes to the keys alike; above 0, at most 1
-    double exponent = 0.5;      // 0 treats all keys alike, 1 shares by count; 0.5 gives the freshest data on average
+    double reserve = 0.1; // the share of all sends that goes to the keys alike; above 0, at most 1
+    /**
+     * 1 shares by count, so that popular keys wait the least. 0 treats all alike. 0.5, the square root, takes some from
+     * the popular for the others: then data is the freshest on average, but more of the popular keys' waits.
+     */
+    double exponent = 1.0;
     double growth = 0.1;        // a rebalance is due when the counts have grown by this share
     double historyPerKey = 100; // the counts are halved when they average more than this
 };

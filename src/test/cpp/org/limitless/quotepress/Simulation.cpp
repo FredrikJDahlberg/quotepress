@@ -5,7 +5,8 @@
 // With updates of different sizes, 1 is what one of average size takes.
 //
 // "Age at a trade" is for how long the receivers had lacked a newer update of the key when it traded; 0 if they had the
-// latest. "Longest wait" is the longest that any key's update waited.
+// latest. "Longest wait" is the longest that any key's update waited. "Merged" is
+// the share of all updates that were never sent by themselves, and "popular" that of the dominant keys' updates.
 
 #include <algorithm>
 #include <cmath>
@@ -49,7 +50,8 @@ struct Outcome
     double meanAge = 0.0;
     double age99 = 0.0;
     double longestWait = 0.0;
-    double merged = 0.0; // share of the updates
+    double merged = 0.0;        // share of the updates
+    double mergedPopular = 0.0; // of those of the dominant keys
 };
 
 /**
@@ -93,6 +95,8 @@ Outcome simulate(const Market& market, const Scenario& scenario, const Settings&
     Outcome outcome;
     std::uint64_t offered = 0;
     std::uint64_t replaced = 0;
+    std::uint64_t offeredPopular = 0;
+    std::uint64_t replacedPopular = 0;
     const auto offer = [&](const Key key, const double now) {
         const double size = scenario.sizes.empty()
                                 ? 1.0
@@ -108,6 +112,8 @@ Outcome simulate(const Market& market, const Scenario& scenario, const Settings&
         {
             ++offered;
             replaced += isReplacing ? 1 : 0;
+            offeredPopular += key < market.popular ? 1 : 0;
+            replacedPopular += isReplacing && key < market.popular ? 1 : 0;
         }
     };
 
@@ -177,6 +183,7 @@ Outcome simulate(const Market& market, const Scenario& scenario, const Settings&
     outcome.meanAge = std::accumulate(ages.begin(), ages.end(), 0.0) / static_cast<double>(ages.size());
     outcome.age99 = ages[ages.size() * 99 / 100];
     outcome.merged = static_cast<double>(replaced) / static_cast<double>(offered);
+    outcome.mergedPopular = static_cast<double>(replacedPopular) / static_cast<double>(offeredPopular); // NaN if none
     return outcome;
 }
 
@@ -188,14 +195,14 @@ struct Way
 
 void show(const std::string& first, const std::string& name, const Outcome& outcome)
 {
-    std::printf("%-10s %-24s %10.1f %10.0f %12.0f %8.1f %%\n", first.c_str(), name.c_str(), outcome.meanAge,
-                outcome.age99, outcome.longestWait, 100.0 * outcome.merged);
+    std::printf("%-10s %-24s %10.1f %10.0f %12.0f %8.1f %% %8.1f %%\n", first.c_str(), name.c_str(), outcome.meanAge,
+                outcome.age99, outcome.longestWait, 100.0 * outcome.merged, 100.0 * outcome.mergedPopular);
 }
 
 void header(const std::string& title, const char* const first)
 {
-    std::printf("\n%s\n%-10s %-24s %10s %10s %12s %10s\n", title.c_str(), first, "", "mean age", "99 % age",
-                "longest wait", "merged");
+    std::printf("\n%s\n%-10s %-24s %10s %10s %12s %10s %10s\n", title.c_str(), first, "", "mean age", "99 % age",
+                "longest wait", "merged", "popular");
 }
 
 } // namespace
@@ -208,14 +215,15 @@ int main(const int argumentCount, const char* const* const arguments)
                                        concentrated("Ten keys have 85 %", 10, 0.85),
                                        { "All keys trade alike", std::vector(KEYS, 1.0 / KEYS) } };
     const std::vector<Way> ways{ { "plain conflation", { .buckets = 1 } },
-                                 { "by trades, 10", { .exponent = 1.0 } },
-                                 { "square root, 2", { .buckets = 2 } },
-                                 { "square root, 10", {} },
-                                 { "square root, 20", { .buckets = 20 } },
+                                 { "by count, 2", { .buckets = 2 } },
+                                 { "by count, 10", {} },
+                                 { "by count, 20", { .buckets = 20 } },
                                  { "limits 10, 100", { .limits = { 10, 100 } } },
-                                 { "limits 10 to 10,000", { .limits = { 10, 100, 1'000, 10'000 } } },
                                  { "limits by factor, 10", {} },
-                                 { "limits from past day", {} } }; // the last two are filled in for each market
+                                 { "limits from past day", {} },
+                                 { "square root, 10", { .exponent = 0.5 } },
+                                 { "root, limits 10, 100", { .limits = { 10, 100 }, .exponent = 0.5 } } };
+    // By factor and from the past day are filled in for each market.
 
     std::printf("%zu keys. Ages and waits are in sends. A lone number after a way is that of its buckets.\n", KEYS);
     for (const auto& market : markets)
@@ -241,7 +249,7 @@ int main(const int argumentCount, const char* const* const arguments)
             return settings;
         };
         header(market.name, "load");
-        for (const double load : { 0.5, 0.9, 1.0, 2.0, 4.0 })
+        for (const double load : { 0.5, 1.0, 1.2, 2.0, 4.0 })
         {
             char text[16];
             std::snprintf(text, sizeof text, "%.1f", load);
