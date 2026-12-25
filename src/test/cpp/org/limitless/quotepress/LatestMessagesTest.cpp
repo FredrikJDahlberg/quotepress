@@ -197,5 +197,74 @@ TEST(LatestMessages, PollSendsWhatComesMeanwhile)
                 sent == (std::vector<std::string>{ "0a", "1b", "1newer" }));
 }
 
+TEST(LatestMessages, CountsWhatWasNeverSent)
+{
+    LatestMessages messages(2, 10);
+    const auto offer = [&](const Key key) { messages.offer(key, bytesOf("text")); };
+    offer(0);
+    offer(1);
+    EXPECT_EQ(messages.replaced(), 0u);
+    offer(0);
+    offer(0);
+    EXPECT_EQ(messages.replacedOf(0), 2u);
+    messages.poll(1, [&](const Message& message) {
+        offer(message.key); // the one before is being sent
+        EXPECT_EQ(messages.replaced(), 2u);
+        offer(message.key); // but this replaces the newer one
+        return 1;
+    });
+    EXPECT_EQ(messages.replacedOf(0), 3u);
+    EXPECT_EQ(messages.poll(1,
+                            [&](const Message& message) {
+                                EXPECT_EQ(message.key, 1u);
+                                offer(message.key);
+                                return 0; // so the one before is left out after all
+                            }),
+              0u);
+    EXPECT_EQ(messages.replacedOf(1), 1u);
+    messages.offer(1, {});
+    EXPECT_EQ(messages.replacedOf(1), 2u);
+    EXPECT_EQ(messages.replaced(), 5u);
+    ASSERT_EQ(messages.waiting(), 1u);
+    EXPECT_THROW(messages.poll(1,
+                               [&](const Message& message) -> int {
+                                   offer(message.key);
+                                   throw std::runtime_error("no connection");
+                               }),
+                 std::runtime_error);
+    EXPECT_EQ(messages.replaced(), 6u);
+}
+
+// Every message is either sent or counted.
+TEST(LatestMessages, SendsOrCountsEveryMessage)
+{
+    std::mt19937 random(8);
+    LatestMessages<WheelScheduler> messages(20, 10, { .historyPerKey = 3 });
+    std::uint64_t offered = 0;
+    std::uint64_t sent = 0;
+    const auto offer = [&] {
+        const Key key = random() % 20;
+        messages.offer(key, bytesOf("text"));
+        messages.count(key);
+        ++offered;
+    };
+    for (int i = 0; i < 50'000; ++i)
+    {
+        offer();
+        if (messages.isRebalanceDue())
+        {
+            messages.rebalance();
+        }
+        sent += messages.poll(random() % 2, [&](const Message&) {
+            for (auto more = random() % 3; more > 0; --more)
+            {
+                offer();
+            }
+            return random() % 3;
+        });
+        ASSERT_EQ(offered, sent + messages.replaced() + messages.waiting());
+    }
+}
+
 } // namespace
 } // namespace org::limitless::quotepress

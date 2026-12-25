@@ -9,6 +9,7 @@
 #include <span>
 #include <vector>
 
+#include "org/limitless/quotepress/AllMessages.hpp"
 #include "org/limitless/quotepress/LatestMessages.hpp"
 #include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
@@ -36,10 +37,10 @@ double nanosOf(const int times, Work&& work)
 }
 
 // Sending a message of up to the largest size: written into the output when it is the key's turn, or copied into
-// LatestMessages when it comes and from there to the output.
+// LatestMessages or AllMessages when it comes and from there to the output.
 void compareMessages(std::int64_t& sum)
 {
-    std::printf("\n%8s %8s %14s %14s\n", "keys", "largest", "written once", "kept, copied");
+    std::printf("\n%8s %8s %14s %14s %14s\n", "keys", "largest", "written once", "latest", "all");
     for (const std::size_t largest : { 64u, 1'100u })
     {
         constexpr std::size_t KEYS = 10'000;
@@ -51,17 +52,21 @@ void compareMessages(std::int64_t& sum)
         const auto keyAt = [&](const std::uint64_t i) { return static_cast<Key>(i * 2'654'435'761u % KEYS); };
         Scheduler scheduler(KEYS);
         LatestMessages messages(KEYS, largest);
+        AllMessages all(KEYS, largest, { .messages = KEYS });
         for (std::uint64_t i = 0; i < KEYS; ++i)
         {
             scheduler.count(keyAt(i), 1e6 / (keyAt(i) + 1.0));
             messages.count(keyAt(i), 1e6 / (keyAt(i) + 1.0));
+            all.count(keyAt(i), 1e6 / (keyAt(i) + 1.0));
         }
         scheduler.rebalance();
         messages.rebalance();
+        all.rebalance();
         for (std::uint64_t i = 0; i < KEYS; ++i)
         {
             scheduler.schedule(keyAt(i));
             messages.offer(keyAt(i), messageAt(i));
+            sum += all.offer(keyAt(i), messageAt(i)) ? 1 : 0;
         }
         const double once = nanosOf(500'000, [&](const int i) {
             scheduler.poll(1, [&](const Key key) {
@@ -72,14 +77,18 @@ void compareMessages(std::int64_t& sum)
                 return 1;
             });
         });
-        const double kept = nanosOf(500'000, [&](const int i) {
-            const auto message = messages.front();
-            std::memcpy(output.data(), message->bytes.data(), message->bytes.size());
-            sum += static_cast<std::int64_t>(output[0]);
-            messages.pop();
-            messages.offer(message->key, messageAt(static_cast<std::uint64_t>(i)));
-        });
-        std::printf("%8zu %8zu %11.1f ns %11.1f ns\n", KEYS, largest, once, kept);
+        const auto copied = [&](auto& kept) {
+            return nanosOf(500'000, [&](const int i) {
+                const auto message = kept.front();
+                std::memcpy(output.data(), message->bytes.data(), message->bytes.size());
+                sum += static_cast<std::int64_t>(output[0]);
+                kept.pop();
+                sum += kept.offer(message->key, messageAt(static_cast<std::uint64_t>(i))) ? 1 : 0;
+            });
+        };
+        const double ofLatest = copied(messages);
+        const double ofAll = copied(all);
+        std::printf("%8zu %8zu %11.1f ns %11.1f ns %11.1f ns\n", KEYS, largest, once, ofLatest, ofAll);
     }
 }
 

@@ -10,19 +10,18 @@
 #include <stdexcept>
 #include <vector>
 
+#include "org/limitless/quotepress/Message.hpp"
 #include "org/limitless/quotepress/Scheduler.hpp"
 
 namespace org::limitless::quotepress {
 
-/** What a UDP datagram can carry over IPv4: the largest IP packet without the headers of IP and UDP. */
-inline constexpr std::size_t MAX_MESSAGE_SIZE = 65'535 - 20 - 8;
-
 /**
- * For applications that pass messages on, and want only the latest of each key sent. Each key has a place for its
- * bytes, and a newer message replaces one that waits. It allocates only when it is made.
+ * Conflates: a newer message of a key replaces one that waits, which is then never sent. For messages that are useless
+ * when late and complete by themselves. Not for those that carry only changes, unless write() merges them, nor for
+ * those of which none may be left out: see AllMessages.
  *
- * A message is copied into its place, so an application that can make its messages when it is their turn, from data
- * that it has, does better with a scheduler alone.
+ * Each key has a place for its bytes, allocated when this is made. A message is copied into it, so an application that
+ * can make its messages when it is their turn, from data that it has, does better with a scheduler alone.
  *
  * @tparam AnyScheduler Scheduler or WheelScheduler
  */
@@ -30,12 +29,6 @@ template<typename AnyScheduler = Scheduler>
 class LatestMessages
 {
   public:
-    struct Message
-    {
-        Key key;
-        std::span<const std::byte> bytes;
-    };
-
     /**
      * It asks for keyCount * largest bytes, rounded up to 64 for each key. Most systems provide them only as they are
      * first used.
@@ -45,6 +38,7 @@ class LatestMessages
     LatestMessages(const std::size_t keyCount, const std::size_t largest, const Settings& settings = {}) :
       m_scheduler(keyCount, settings),
       m_sizes(keyCount),
+      m_replacedOf(keyCount),
       m_largest(largest),
       m_stride((largest + 63) / 64 * 64)
     {
@@ -111,7 +105,12 @@ class LatestMessages
     template<typename Send>
     std::size_t poll(const std::size_t most, Send&& send)
     {
-        return m_scheduler.poll(most, [&](const Key key) { return send(messageOf(key)); });
+        return m_scheduler.poll(most, [&](const Key key) {
+            Sending sending(*this, key);
+            const auto cost = static_cast<double>(send(messageOf(key)));
+            sending.isSent = cost > 0.0;
+            return cost;
+        });
     }
 
     /**
@@ -127,6 +126,21 @@ class LatestMessages
     [[nodiscard]] std::size_t waiting() const noexcept
     {
         return m_scheduler.waiting();
+    }
+
+    /**
+     * How many messages of a key were never sent as they were, because a newer one replaced them or was merged into
+     * them. Those that are replaced between front() and pop() count, although they may have been sent.
+     */
+    [[nodiscard]] std::uint64_t replacedOf(const Key key) const
+    {
+        return m_replacedOf[key];
+    }
+
+    /** The same for all keys together. */
+    [[nodiscard]] std::uint64_t replaced() const noexcept
+    {
+        return m_replaced;
     }
 
     void count(const Key key, const double amount = 1.0)
@@ -170,16 +184,61 @@ class LatestMessages
 
     bool keep(const Key key, const std::size_t size)
     {
+        const bool isWaiting = m_scheduler.isWaiting(key);
+        if (key == m_sending)
+        {
+            m_sending.reset(); // whether the one before is left out depends on whether it can be sent
+        }
+        else if (isWaiting)
+        {
+            addReplaced(key);
+        }
         if (size == 0)
         {
-            return m_scheduler.unschedule(key);
+            m_scheduler.unschedule(key);
+            return isWaiting;
         }
         m_sizes[key] = static_cast<std::uint16_t>(size);
-        return !m_scheduler.schedule(key);
+        m_scheduler.schedule(key);
+        return isWaiting;
     }
+
+    void addReplaced(const Key key)
+    {
+        ++m_replacedOf[key];
+        ++m_replaced;
+    }
+
+    /** While a message is being sent. Also when the callback throws. */
+    struct Sending
+    {
+        LatestMessages& messages;
+        Key key;
+        bool isSent = false;
+
+        Sending(LatestMessages& of, const Key sent) : messages(of), key(sent)
+        {
+            messages.m_sending = key;
+        }
+
+        ~Sending()
+        {
+            if (!isSent && !messages.m_sending)
+            {
+                messages.addReplaced(key); // there is a newer one
+            }
+            messages.m_sending.reset();
+        }
+
+        Sending(const Sending&) = delete;
+        Sending& operator=(const Sending&) = delete;
+    };
 
     AnyScheduler m_scheduler;
     std::vector<std::uint16_t> m_sizes;
+    std::vector<std::uint64_t> m_replacedOf;
+    std::uint64_t m_replaced = 0;
+    std::optional<Key> m_sending; // by poll(), until there is a newer one of the same key
     std::size_t m_largest;
     std::size_t m_stride;
     std::unique_ptr<std::byte[]> m_bytes;

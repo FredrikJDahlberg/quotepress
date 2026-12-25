@@ -35,6 +35,7 @@ if(QUOTEPRESS_BUILD_TESTS)
     include(GoogleTest)
 
     add_executable(quotepress_tests
+            ${TEST_PATH}/AllMessagesTest.cpp
             ${TEST_PATH}/LatestMessagesTest.cpp
             ${TEST_PATH}/OutputLimitTest.cpp
             ${TEST_PATH}/PollingTest.cpp

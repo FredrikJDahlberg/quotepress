@@ -8,8 +8,9 @@ A header-only C++20 library without dependencies.
 
 ## How it works
 
-The scheduler knows only keys, never messages. The application says which keys have something to send, and is called when
-it is a key's turn. It then makes the message from its latest data, and writes it straight into the output.
+The scheduler knows only keys, never messages, so it cannot merge or drop any. The application says which keys have
+something to send, and is called when it is a key's turn. It then makes the message from its latest data, and writes it
+straight into the output.
 
 - Keys are in buckets by how often they are counted, with limits between them such as 10 and 100.
   A key moves up at once when its count passes a limit, also while it waits. The limits can be given, or follow the
@@ -63,30 +64,48 @@ scheduler.poll(16, [&](const Key key) -> std::size_t {
 });
 ```
 
-### What waiting means is up to the application
+### Strategies for what waits
 
-| Messages | While a key waits |
-|---|---|
-| Useless when late, such as prices or positions | Keep the latest state, and make one message from it at its turn. This is conflation. |
-| Of which none may be left out, such as events | Keep a queue for each key. Send its first message, and `schedule` the key again if there are more. |
+What happens to messages while their key waits is for the application to choose, for each flow:
 
-A callback may `schedule` and `count` any keys. The one it is called for goes last in its line if it has more to send. If it
-has nothing to send after all, as when a change was undone, call `unschedule` and return 0: the next key follows at once.
+| Strategy | While a key waits | Suits | Mind |
+|---|---|---|---|
+| Your own data, with a scheduler alone | You keep the state, or positions in a log, and write the message at the key's turn | All whose data you have | Nothing is copied |
+| `AllMessages` | Every message is kept, and sent in order | Events, of which none may be left out | It can fill up, and then refuses more |
+| `LatestMessages` | A newer message replaces the one that waits | Values that are useless when late and complete by themselves | **It conflates**: those replaced are never sent |
 
-A message must fit an empty packet, or its key holds up the others. If there is more to send than that, send what
-fits and `schedule` it again.
+**Nothing is conflated unless you choose it.** Do not use `LatestMessages` for messages that carry only changes, unless you
+merge them with `write()`: without one of them, the receiver's data would be wrong.
 
-If messages are only passed on, and there is no state to make them from, `LatestMessages` keeps the latest of each key. It
-copies them, in and out. Its places are allocated once, for messages of up to 65,507 bytes, what UDP can carry over IPv4:
+With a scheduler alone, a callback may `schedule` and `count` any keys.
+
+- A key gets one turn for however many times it was scheduled while it waited. If it has more to send, `schedule` it in
+  the callback: it then goes last in its line.
+- If it has nothing to send after all, as when a change was undone, call `unschedule` and return 0. The next key follows at
+  once.
+- A message must fit an empty packet, or its key holds up the others. If there is more to send than that, send what fits
+  and `schedule` it again.
+
+The other two have a scheduler inside:
 
 ```cpp
-LatestMessages messages(keyCount, 1'100); // the largest size
+AllMessages events(keyCount, 1'100, { .messages = 100'000, .perKey = 10'000 }); // the largest size; the room
 
-messages.offer(key, bytes);                      // replaces one that waits; write() encodes or merges there
-messages.poll(16, [&](const auto& message) { return send(message.key, message.bytes) ? message.bytes.size() : 0; });
+if (!events.offer(key, bytes))
+{
+    // No room, and it was not taken: wait, slow down the source or give up.
+}
+events.poll(16, [&](const Message& message) { return send(message) ? message.bytes.size() : 0; });
+
+LatestMessages values(keyCount, 1'100);
+
+values.offer(key, bytes);
+values.poll(16, [&](const Message& message) { return send(message) ? message.bytes.size() : 0; });
+const auto neverSent = values.replacedOf(key); // or replaced(), for all keys
 ```
 
-It asks for keys × largest size of memory, of which most systems provide only the pages that are used.
+Both copy each message, in and out, and allocate only when they are made. Messages can be up to 65,507 bytes, what UDP can
+carry over IPv4. `AllMessages` has one room for all keys; without `perKey`, one of them can take all of it.
 
 ### A turn for each key
 
@@ -254,10 +273,10 @@ buckets. The wheel takes longer, because it moves keys between its levels.
 
 The same with a message, of a quarter of the largest size up to all of it, for 10,000 keys:
 
-| Largest | `Scheduler`, written once into the output | `LatestMessages`, copied in and out |
-|---|---|---|
-| 64 bytes | 15 ns | 49 ns |
-| 1,100 bytes | 20 ns | 83 ns |
+| Largest | `Scheduler`, written once into the output | `LatestMessages`, copied in and out | `AllMessages`, copied in and out |
+|---|---|---|---|
+| 64 bytes | 15 ns | 49 ns | 60 ns |
+| 1,100 bytes | 20 ns | 79 ns | 89 ns |
 
 ## Build
 
