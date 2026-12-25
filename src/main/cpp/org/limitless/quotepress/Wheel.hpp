@@ -21,6 +21,8 @@ namespace org::limitless::quotepress {
 class Wheel
 {
   public:
+    static constexpr Key NONE = std::numeric_limits<Key>::max();
+
     explicit Wheel(const std::size_t keyCount) : m_nodes(keyCount)
     {}
 
@@ -73,10 +75,10 @@ class Wheel
         }
     }
 
-    /** Leaves the key in, and moves now() to its turn. Only while it is not empty. */
+    /** Leaves the key in, and moves now() to its turn. NONE if it is empty. */
     [[nodiscard]] Key first()
     {
-        while (true)
+        while (m_levels != 0)
         {
             // Everything in a lower level is before everything in the higher ones.
             const auto level = static_cast<std::uint32_t>(std::countr_zero(m_levels));
@@ -99,10 +101,10 @@ class Wheel
                 key = next;
             }
         }
+        return NONE;
     }
 
   private:
-    static constexpr Key NONE = std::numeric_limits<Key>::max();
     static constexpr std::uint32_t BITS = 6;
     static constexpr std::uint32_t LEVELS = 11; // for all 64 bits of a turn
 

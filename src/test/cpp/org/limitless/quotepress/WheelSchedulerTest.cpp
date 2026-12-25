@@ -53,6 +53,7 @@ TEST(Wheel, KeepsTheOrderOfASortedSet)
 TEST(Wheel, ReachesTheLastTurn)
 {
     Wheel wheel(2);
+    EXPECT_EQ(wheel.first(), Wheel::NONE);
     wheel.add(0, ~std::uint64_t{ 0 });
     wheel.add(1, 1);
     EXPECT_EQ(wheel.first(), 1u);
