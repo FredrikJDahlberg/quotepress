@@ -1,0 +1,38 @@
+name: ci
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x86_64 GCC, runner: ubuntu-24.04, cxx: g++, options: "" }
+          - { name: x86_64 Clang sanitizers, runner: ubuntu-24.04, cxx: clang++, options: -DQUOTEPRESS_SANITIZE=ON }
+          - { name: arm64 GCC sanitizers, runner: ubuntu-24.04-arm, cxx: g++, options: -DQUOTEPRESS_SANITIZE=ON }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} ${{ matrix.options }}
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4
+      - name: Simulate
+        if: matrix.options == ''
+        run: |
+          build/quotepress_simulation
+          build/quotepress_book_simulation
+          build/quotepress_benchmark
