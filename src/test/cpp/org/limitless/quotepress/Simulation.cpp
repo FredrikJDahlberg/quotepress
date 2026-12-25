@@ -19,78 +19,12 @@
 #include <utility>
 #include <vector>
 
+#include "org/limitless/quotepress/Market.hpp"
 #include "org/limitless/quotepress/Scheduler.hpp"
 
 namespace {
 
 using namespace org::limitless::quotepress;
-
-constexpr std::size_t KEYS = 2'000;
-constexpr double NEVER = std::numeric_limits<double>::infinity();
-
-class Random
-{
-  public:
-    explicit Random(const std::uint64_t seed) : m_generator(seed)
-    {}
-
-    double uniform()
-    {
-        return static_cast<double>(m_generator() >> 11) * 0x1.0p-53;
-    }
-
-    double interval(const double rate)
-    {
-        return rate > 0.0 ? -std::log1p(-uniform()) / rate : NEVER;
-    }
-
-  private:
-    std::mt19937_64 m_generator;
-};
-
-/** Draws keys with given probabilities. */
-class Keys
-{
-  public:
-    explicit Keys(const std::vector<double>& weights) : m_sums(weights.size())
-    {
-        std::partial_sum(weights.begin(), weights.end(), m_sums.begin());
-    }
-
-    Key draw(Random& random) const
-    {
-        const auto found = std::upper_bound(m_sums.begin(), m_sums.end(), random.uniform() * m_sums.back());
-        return static_cast<Key>(std::min<std::ptrdiff_t>(found - m_sums.begin(), std::ssize(m_sums) - 1));
-    }
-
-  private:
-    std::vector<double> m_sums;
-};
-
-struct Market
-{
-    std::string name;
-    std::vector<double> trades; // each key's share
-};
-
-/** The first keys have a given share of the trades between them, falling as 1 / rank; the others have the rest, alike.
- */
-Market concentrated(std::string name, const std::size_t top, const double share)
-{
-    std::vector<double> trades(KEYS);
-    double topSum = 0.0;
-    double restSum = 0.0;
-    for (std::size_t key = 0; key < KEYS; ++key)
-    {
-        trades[key] = 1.0 / static_cast<double>(key < top ? key + 1 : key - top + 1);
-        (key < top ? topSum : restSum) += trades[key];
-    }
-    for (std::size_t key = 0; key < KEYS; ++key)
-    {
-        trades[key] *= key < top ? share / topSum : (1.0 - share) / restSum;
-    }
-    return { std::move(name), std::move(trades) };
-}
 
 struct Scenario
 {
@@ -104,7 +38,7 @@ struct Scenario
     double costExponent = 0.0;      // a bucket is charged size^this for an update
 };
 
-struct Update
+struct Update // the latest of a key
 {
     double since; // when the oldest update that it stands for arrived
     double size;
@@ -139,7 +73,8 @@ Outcome simulate(const Market& market, const Scenario& scenario, const Settings&
         meanSize = std::inner_product(updates.begin(), updates.end(), scenario.sizes.begin(), 0.0);
     }
 
-    Scheduler<Update> scheduler(KEYS, settings);
+    std::vector<Update> latest(KEYS);
+    Scheduler scheduler(KEYS, settings);
     for (Key key = 0; key < scenario.history.size(); ++key)
     {
         scheduler.count(key, scenario.history[key]);
@@ -162,10 +97,11 @@ Outcome simulate(const Market& market, const Scenario& scenario, const Settings&
         const double size = scenario.sizes.empty()
                                 ? 1.0
                                 : scenario.sizes[key] / meanSize * (0.5 + random.uniform()); // half to 1.5 times
-        const bool isReplacing =
-            scheduler.offer(key, { now, size }, [](Update& waiting, Update&& newer) { waiting.size = newer.size; });
+        latest[key].size = size;
+        const bool isReplacing = !scheduler.schedule(key);
         if (!isReplacing)
         {
+            latest[key].since = now;
             behindSince[key] = now;
         }
         if (now >= scenario.warmUp)
@@ -224,16 +160,17 @@ Outcome simulate(const Market& market, const Scenario& scenario, const Settings&
         {
             scheduler.rebalance();
         }
-        const auto item =
-            scheduler.next([&](const Update& update) { return std::pow(update.size, scenario.costExponent); });
+        const Key key = *scheduler.front();
+        const Update& update = latest[key];
+        scheduler.pop(std::pow(update.size, scenario.costExponent));
         if (now >= scenario.warmUp)
         {
-            outcome.longestWait = std::max(outcome.longestWait, now - item->value.since);
+            outcome.longestWait = std::max(outcome.longestWait, now - update.since);
         }
-        onItsWay = item->key;
-        onItsWaySince = item->value.since;
-        behindSince[item->key] = NEVER;
-        now += item->value.size;
+        onItsWay = key;
+        onItsWaySince = update.since;
+        behindSince[key] = NEVER;
+        now += update.size;
     }
 
     std::ranges::sort(ages);

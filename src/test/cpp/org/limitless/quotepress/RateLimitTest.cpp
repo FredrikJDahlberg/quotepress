@@ -61,11 +61,6 @@ TEST(RateLimit, RejectsBadSettings)
     EXPECT_THROW(RateLimit(1, 3'600), std::invalid_argument);
 }
 
-struct Update
-{
-    std::size_t size = 0;
-};
-
 // All three parts together, with updates of 50 to 1,500 bytes, looked at every 20 to 100 us and more waiting than can
 // be sent. The output finishes what it can in between.
 TEST(RateLimit, AWholeSenderKeepsToItsRate)
@@ -74,7 +69,8 @@ TEST(RateLimit, AWholeSenderKeepsToItsRate)
     constexpr std::uint64_t BURST = 1'250;    // 1 ms
     constexpr std::size_t LARGEST = 1'500;
     std::mt19937 random(7);
-    Scheduler<Update> scheduler(100);
+    Scheduler scheduler(100);
+    std::vector<std::size_t> sizes(100);
     OutputLimit output;
     RateLimit rate(RATE, BURST);
     std::vector<std::pair<std::int64_t, std::size_t>> sends;
@@ -85,17 +81,21 @@ TEST(RateLimit, AWholeSenderKeepsToItsRate)
         now += 20'000 + random() % 80'000;
         for (Key key = 0; key < 100; ++key)
         {
-            scheduler.offer(key, { 50 + random() % (LARGEST - 49) });
+            sizes[key] = 50 + random() % (LARGEST - 49);
+            scheduler.schedule(key);
         }
         output.onCompleted(output.inFlight(), scheduler.waiting() != 0); // much faster than the rate
-        while (output.hasRoom() && rate.hasRoom(now))
-        {
-            const auto item = scheduler.next([](const Update& update) { return static_cast<double>(update.size); });
-            output.onSent(item->value.size);
-            rate.onSent(item->value.size, now);
-            sends.emplace_back(now, item->value.size);
-            total += item->value.size;
-        }
+        scheduler.poll(sizes.size(), [&](const Key key) -> std::size_t {
+            if (!output.hasRoom() || !rate.hasRoom(now))
+            {
+                return 0;
+            }
+            output.onSent(sizes[key]);
+            rate.onSent(sizes[key], now);
+            sends.emplace_back(now, sizes[key]);
+            total += sizes[key];
+            return sizes[key];
+        });
     }
     EXPECT_NEAR(static_cast<double>(total), 10.0 * RATE, BURST + LARGEST);
 

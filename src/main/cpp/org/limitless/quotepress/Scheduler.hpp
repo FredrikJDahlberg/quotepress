@@ -7,35 +7,29 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <utility>
 #include <vector>
 
+#include "org/limitless/quotepress/Polling.hpp"
 #include "org/limitless/quotepress/Popularity.hpp"
 
 namespace org::limitless::quotepress {
 
 /**
- * Decides which key's update to send next when there are more updates than can be sent. Each key has one slot: an
- * update that finds an older one still waiting there replaces it. As long as sends keep up, nothing waits and nothing
- * is replaced; there is no mode to turn on.
+ * Decides which key sends next when there is more to send than there is bandwidth for. It knows nothing of messages:
+ * the application says which keys have something to send, and is asked for it when it is their turn. Whether what has
+ * come meanwhile is then merged, or sent one by one, is up to the application.
  *
- * It is weighted fair queueing over the buckets of a Popularity, and round robin within a bucket. A waiting update is
- * sent within about keys / reserve sends if all cost the same. While many keys change bucket it can take two to three
- * times as long, because the share of a bucket shrinks with what is left in it. No call takes longer for more keys, but
- * for what the processor's caches make of it.
+ * It is weighted fair queueing over the buckets of a Popularity, and round robin within a bucket. A waiting key is sent
+ * within about keys / reserve sends if all cost the same. While many keys change bucket it can take two to three times
+ * as long, because the share of a bucket shrinks with what is left in it. No call takes longer for more keys, but for
+ * what the processor's caches make of it.
  *
- * It has no clock: the same calls give the same result. Not for use by several threads at once.
+ * It has no clock, and allocates only when it is made: the same calls give the same result. Not for use by several
+ * threads at once.
  */
-template<typename Value>
-class Scheduler
+class Scheduler : public Polling<Scheduler>
 {
   public:
-    struct Item
-    {
-        Key key;
-        Value value;
-    };
-
     /** @throws std::invalid_argument for no keys or unusable settings */
     explicit Scheduler(const std::size_t keyCount, const Settings& settings = {}) :
       m_popularity(keyCount, settings),
@@ -44,81 +38,96 @@ class Scheduler
         takeShares();
     }
 
-    /** @return whether it replaced an update that was waiting */
-    bool offer(const Key key, Value value)
+    /**
+     * To be called when a key has something to send. If it waits already, it keeps its place.
+     *
+     * @return whether it did not wait already
+     */
+    bool schedule(const Key key)
     {
-        return offer(key, std::move(value), [](Value& waiting, Value&& newer) { waiting = std::move(newer); });
+        if (isWaiting(key))
+        {
+            onScheduledAgain(key);
+            return false;
+        }
+        append(key);
+        ++m_waiting;
+        return true;
     }
 
     /**
-     * For updates that carry only what has changed, such as some levels of an order book.
+     * To be called when a key has nothing to send after all. Nothing is charged. Not for the key that front() gave,
+     * between front() and pop(); poll() and fill() allow it.
      *
-     * @param merge called with the update that waits, as Value&, and the newer one, as Value&&, if there is one waiting
-     * @return whether there was
+     * @return whether it waited
      */
-    template<typename Merge>
-    bool offer(const Key key, Value value, Merge&& merge)
+    bool unschedule(const Key key)
     {
-        auto& slot = m_slots[key];
-        if (slot.value)
+        if (!isWaiting(key))
         {
-            merge(*slot.value, std::move(value));
-            return true;
+            return false;
         }
-        slot.value.emplace(std::move(value));
-        append(key);
-        ++m_waiting;
-        return false;
+        leave(key);
+        return true;
     }
 
-    /** The update to send now, or nothing if none waits. */
-    [[nodiscard]] std::optional<Item> next()
-    {
-        return next([](const Value&) { return 1.0; });
-    }
-
-    /** @param costOf what sending an update takes, relative to others; above 0 */
-    template<typename CostOf>
-    [[nodiscard]] std::optional<Item> next(CostOf&& costOf)
+    /** The key whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
+    [[nodiscard]] std::optional<Key> front()
     {
         if (m_active == 0)
         {
             return std::nullopt;
         }
-        const std::uint32_t chosen = earliest();
-        auto& queue = m_queues[chosen];
-        const Key key = queue.first;
-        auto& slot = m_slots[key];
-        queue.first = slot.next;
-        if (queue.first == NONE)
-        {
-            m_active &= ~(std::uint64_t{ 1 } << chosen);
-        }
-        --queue.size;
-        --m_waiting;
-
-        std::optional<Item> item(std::in_place, key, std::move(*slot.value));
-        slot.value.reset();
-        m_now = m_turn[chosen];
-        m_turn[chosen] += costOf(std::as_const(item->value)) * m_step[chosen];
-        m_latest = std::max(m_latest, m_turn[chosen]);
-        if (m_active == 0)
-        {
-            m_now = m_latest; // all start level again: nobody owes for sends that no other bucket wanted
-        }
-        return item;
+        m_frontBucket = earliest();
+        m_front = m_queues[m_frontBucket].first;
+        return m_front;
     }
 
-    /** How many keys have an update waiting. */
+    /**
+     * To be called when the key that the last front() gave has sent, also if others were scheduled or counted or there
+     * was a rebalance since. Once for each front() that gave one.
+     *
+     * @param cost what it took, relative to others; above 0
+     */
+    void pop(const double cost = 1.0)
+    {
+        m_now = std::max(m_now, m_turn[m_frontBucket]);
+        m_turn[m_frontBucket] += cost * m_step[m_frontBucket];
+        m_latest = std::max(m_latest, m_turn[m_frontBucket]);
+        leave(m_front);
+    }
+
+    [[nodiscard]] bool isWaiting(const Key key) const
+    {
+        return m_slots[key].bucket != NO_BUCKET;
+    }
+
+    /** How many keys wait. */
     [[nodiscard]] std::size_t waiting() const noexcept
     {
         return m_waiting;
     }
 
-    /** Counts a trade, or whatever makes a key popular. It takes effect with the next rebalance(). */
+    /**
+     * Counts whatever makes a key popular, such as messages, requests or readers. If that takes it to a higher bucket
+     * while it waits, it goes there at once, unless it is so far ahead in its line that it is sent sooner where it is.
+     * When everything starts at once, it would else be in line with all others.
+     */
     void count(const Key key, const double amount = 1.0)
     {
         m_popularity.count(key, amount);
+        const auto& slot = m_slots[key];
+        if (slot.bucket == NO_BUCKET)
+        {
+            return;
+        }
+        const std::uint32_t bucket = m_popularity.bucketOf(key);
+        if (bucket > slot.bucket &&
+            waitBehind(bucket, m_queues[bucket].size) < waitBehind(slot.bucket, slot.place - placeOfFirst(slot.bucket)))
+        {
+            remove(key);
+            append(key);
+        }
     }
 
     [[nodiscard]] bool isRebalanceDue() const noexcept
@@ -140,11 +149,14 @@ class Scheduler
 
   private:
     static constexpr Key NONE = std::numeric_limits<Key>::max();
+    static constexpr std::uint8_t NO_BUCKET = 255;
 
     struct Slot
     {
-        std::optional<Value> value;
         Key next = NONE; // in the bucket's queue
+        Key previous = NONE;
+        std::uint32_t place = 0;         // the later it joined, the higher
+        std::uint8_t bucket = NO_BUCKET; // that it waits in, which may not be the one it would join now
     };
 
     struct Queue
@@ -152,6 +164,7 @@ class Scheduler
         Key first = NONE;
         Key last = NONE;
         std::size_t size = 0;
+        std::uint32_t joined = 0; // ever, for the places in it
     };
 
     // Without a branch on the turns, which no processor could predict.
@@ -175,7 +188,8 @@ class Scheduler
         const std::uint32_t bucket = m_popularity.bucketOf(key);
         const std::uint64_t bit = std::uint64_t{ 1 } << bucket;
         auto& queue = m_queues[bucket];
-        m_slots[key].next = NONE;
+        auto& slot = m_slots[key];
+        slot = { NONE, queue.last, queue.joined++, static_cast<std::uint8_t>(bucket) };
         if ((m_active & bit) != 0)
         {
             m_slots[queue.last].next = key;
@@ -189,6 +203,40 @@ class Scheduler
         }
         queue.last = key;
         ++queue.size;
+    }
+
+    void leave(const Key key)
+    {
+        remove(key);
+        m_slots[key].bucket = NO_BUCKET;
+        --m_waiting;
+        if (m_active == 0)
+        {
+            m_now = m_latest; // all start level again: nobody owes for sends that no other bucket wanted
+        }
+    }
+
+    void remove(const Key key)
+    {
+        const auto& slot = m_slots[key];
+        auto& queue = m_queues[slot.bucket];
+        (slot.previous != NONE ? m_slots[slot.previous].next : queue.first) = slot.next;
+        (slot.next != NONE ? m_slots[slot.next].previous : queue.last) = slot.previous;
+        if (--queue.size == 0)
+        {
+            m_active &= ~(std::uint64_t{ 1 } << slot.bucket);
+        }
+    }
+
+    [[nodiscard]] std::uint32_t placeOfFirst(const std::uint32_t bucket) const
+    {
+        return m_slots[m_queues[bucket].first].place;
+    }
+
+    /** About how long, in turns, until a key is sent that has this many before it in a bucket. */
+    [[nodiscard]] double waitBehind(const std::uint32_t bucket, const std::size_t before) const
+    {
+        return std::max(m_turn[bucket] - m_now, 0.0) + static_cast<double>(before) * m_step[bucket];
     }
 
     void takeShares()
@@ -217,6 +265,8 @@ class Scheduler
     std::uint64_t m_active = 0;               // a bit for each bucket with something waiting
     double m_now = 0.0;                       // the turn of the last send
     double m_latest = 0.0;                    // the highest turn of any bucket
+    Key m_front = 0;                          // that front() gave
+    std::uint32_t m_frontBucket = 0;          // that it was chosen from
     std::size_t m_waiting = 0;
 };
 

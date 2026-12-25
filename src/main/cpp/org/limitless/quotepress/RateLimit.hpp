@@ -12,8 +12,8 @@ namespace org::limitless::quotepress {
  * multicast. What is not used is lost, except for a burst. It has no clock of its own: times are given to it, in
  * nanoseconds from any start.
  *
- * The size of an update need not be known before it is taken from a Scheduler: one may be sent as soon as those before
- * it are paid for. So in any time, at most rate * time + burst + one update is sent.
+ * The size of a message need not be known before it is taken from a Scheduler: one may be sent as soon as those before
+ * it are paid for. So in any time, at most rate * time + burst + one message is sent.
  */
 class RateLimit
 {

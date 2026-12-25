@@ -1,0 +1,297 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <random>
+#include <span>
+#include <stdexcept>
+#include <vector>
+
+#include "org/limitless/quotepress/Scheduler.hpp"
+#include "org/limitless/quotepress/WheelScheduler.hpp"
+
+namespace org::limitless::quotepress {
+namespace {
+
+template<typename AnyScheduler>
+class Polled : public testing::Test
+{};
+
+using Schedulers = testing::Types<Scheduler, WheelScheduler>;
+TYPED_TEST_SUITE(Polled, Schedulers);
+
+TYPED_TEST(Polled, SendsNoMoreThanAsked)
+{
+    TypeParam scheduler(10);
+    for (Key key = 0; key < 10; ++key)
+    {
+        scheduler.schedule(key);
+    }
+    std::vector<int> sent(10, 0);
+    const auto send = [&](const Key key) { return ++sent[key]; };
+    EXPECT_EQ(scheduler.poll(0, send), 0u);
+    EXPECT_EQ(scheduler.poll(4, send), 4u);
+    EXPECT_EQ(scheduler.waiting(), 6u);
+    EXPECT_EQ(scheduler.poll(100, send), 6u);
+    EXPECT_EQ(scheduler.poll(100, send), 0u);
+    EXPECT_EQ(sent, std::vector(10, 1));
+}
+
+TYPED_TEST(Polled, AKeyThatCannotSendStaysFirst)
+{
+    TypeParam scheduler(3);
+    for (Key key = 0; key < 3; ++key)
+    {
+        scheduler.schedule(key);
+    }
+    std::vector<Key> asked;
+    const auto refuse = [&](const Key key) {
+        asked.push_back(key);
+        return 0;
+    };
+    EXPECT_EQ(scheduler.poll(10, refuse), 0u);
+    EXPECT_EQ(scheduler.poll(10, refuse), 0u);
+    ASSERT_EQ(asked.size(), 2u);
+    EXPECT_EQ(asked[0], asked[1]);
+    EXPECT_EQ(scheduler.waiting(), 3u);
+    EXPECT_EQ(scheduler.front(), asked[0]);
+}
+
+TYPED_TEST(Polled, AKeyStaysFirstIfTheCallbackThrows)
+{
+    TypeParam scheduler(2);
+    scheduler.schedule(0);
+    scheduler.schedule(1);
+    const Key first = *scheduler.front();
+    EXPECT_THROW(scheduler.poll(1,
+                                [&](const Key key) -> int {
+                                    scheduler.schedule(key);
+                                    throw std::runtime_error("no connection");
+                                }),
+                 std::runtime_error);
+    EXPECT_EQ(scheduler.front(), first);
+    EXPECT_FALSE(scheduler.schedule(first)); // after the callback, so it does not mean that there is more
+    EXPECT_EQ(scheduler.poll(10, [](Key) { return 1; }), 2u);
+}
+
+// As when a change was undone while the key waited. It must not hold up the others.
+TYPED_TEST(Polled, AKeyWithNothingToSendLeaves)
+{
+    constexpr Key KEYS = 30;
+    TypeParam scheduler(KEYS);
+    std::vector<int> sent(KEYS, 0);
+    const auto isEmpty = [](const Key key) { return key % 3 != 1; };
+    const auto send = [&](const Key key) {
+        if (isEmpty(key))
+        {
+            scheduler.schedule(key); // makes no difference
+            EXPECT_TRUE(scheduler.unschedule(key));
+            EXPECT_FALSE(scheduler.unschedule(key));
+            return 0;
+        }
+        return ++sent[key];
+    };
+    for (int round = 1; round <= 3; ++round)
+    {
+        for (Key key = 0; key < KEYS; ++key)
+        {
+            ASSERT_TRUE(scheduler.schedule(key));
+        }
+        EXPECT_EQ(scheduler.poll(5, send), 5u);
+        EXPECT_EQ(scheduler.poll(100, send), 5u);
+        EXPECT_EQ(scheduler.waiting(), 0u);
+        for (Key key = 0; key < KEYS; ++key)
+        {
+            ASSERT_EQ(sent[key], isEmpty(key) ? 0 : round);
+            scheduler.schedule(key);
+        }
+        std::vector<std::byte> packet(100);
+        EXPECT_EQ(scheduler.fill(packet,
+                                 [&](const Key key, std::span<std::byte>) -> std::size_t {
+                                     if (isEmpty(key))
+                                     {
+                                         scheduler.unschedule(key);
+                                         return 0;
+                                     }
+                                     return 2;
+                                 }),
+                  20u);
+        EXPECT_FALSE(scheduler.front());
+    }
+}
+
+// Against a set, with keys that leave from anywhere in the line.
+TYPED_TEST(Polled, KeysMayLeaveAtAnyTime)
+{
+    constexpr Key KEYS = 60;
+    std::mt19937 random(4);
+    TypeParam scheduler(KEYS, { .historyPerKey = 3 });
+    std::vector<bool> waiting(KEYS, false);
+    for (int i = 0; i < 100'000; ++i)
+    {
+        const Key in = random() % KEYS;
+        ASSERT_EQ(scheduler.schedule(in), !waiting[in]);
+        waiting[in] = true;
+        const Key out = random() % KEYS;
+        ASSERT_EQ(scheduler.unschedule(out), waiting[out]);
+        waiting[out] = false;
+        scheduler.count(random() % KEYS, 1 + random() % 20);
+        if (scheduler.isRebalanceDue())
+        {
+            scheduler.rebalance();
+        }
+        scheduler.poll(random() % 3, [&](const Key key) {
+            EXPECT_TRUE(waiting[key]);
+            waiting[key] = false;
+            return 1;
+        });
+        ASSERT_EQ(scheduler.waiting(), static_cast<std::size_t>(std::ranges::count(waiting, true)));
+    }
+}
+
+// Messages of which none may be left out: the application has a queue of them for each key, and sends one at a time.
+TYPED_TEST(Polled, SendsAllMessagesOfAQueueInOrder)
+{
+    constexpr Key KEYS = 20;
+    std::mt19937 random(3);
+    TypeParam scheduler(KEYS, { .historyPerKey = 3 });
+    std::vector<std::deque<int>> queues(KEYS);
+    std::vector<int> offered(KEYS, 0);
+    std::vector<int> sent(KEYS, 0);
+    const auto add = [&](const Key key) {
+        queues[key].push_back(offered[key]++);
+        scheduler.schedule(key);
+        scheduler.count(key);
+    };
+    const auto send = [&](const Key key) {
+        if (random() % 5 == 0)
+        {
+            add(random() % KEYS); // sometimes to the one that sends
+        }
+        if (random() % 5 == 0)
+        {
+            return 0;
+        }
+        EXPECT_FALSE(queues[key].empty());
+        EXPECT_EQ(queues[key].front(), sent[key]++);
+        queues[key].pop_front();
+        if (!queues[key].empty())
+        {
+            scheduler.schedule(key);
+        }
+        return 1;
+    };
+    for (int i = 0; i < 50'000; ++i)
+    {
+        add(random() % (1 + random() % KEYS));
+        if (scheduler.isRebalanceDue())
+        {
+            scheduler.rebalance();
+        }
+        scheduler.poll(random() % 4, send);
+        ASSERT_EQ(scheduler.waiting(),
+                  static_cast<std::size_t>(std::ranges::count_if(queues, [](const auto& q) { return !q.empty(); })));
+    }
+    while (scheduler.waiting() != 0)
+    {
+        scheduler.poll(100, send);
+    }
+    EXPECT_EQ(sent, offered);
+}
+
+TYPED_TEST(Polled, AKeyWithMoreToSendLetsOthersGoBetween)
+{
+    TypeParam scheduler(2, { .buckets = 1 });
+    scheduler.schedule(0);
+    scheduler.schedule(1);
+    std::vector<int> sent(2, 0);
+    for (int i = 1; i <= 1'000; ++i)
+    {
+        scheduler.poll(1, [&](const Key key) {
+            scheduler.schedule(key);
+            return ++sent[key] > 0;
+        });
+        ASSERT_LE(std::abs(sent[0] - sent[1]), 2) << "after " << i;
+    }
+}
+
+// What a callback returns is the cost: with equal shares, one that takes three times as much goes a third as often.
+TYPED_TEST(Polled, ChargesWhatTheCallbackReturns)
+{
+    TypeParam scheduler(2, { .limits = { 100 }, .reserve = 1.0 });
+    scheduler.count(0, 1'000.0);
+    scheduler.rebalance();
+    scheduler.schedule(0);
+    scheduler.schedule(1);
+    std::vector<double> sent(2, 0.0);
+    scheduler.poll(4'000, [&](const Key key) {
+        ++sent[key];
+        scheduler.schedule(key);
+        return key == 0 ? 300u : 100u;
+    });
+    EXPECT_NEAR(sent[1] / sent[0], 3.0, 0.05);
+}
+
+// Books make their messages when it is their turn, with what has changed until then, where they are sent from.
+TYPED_TEST(Polled, FillsAPacketWithTheLatestInPlace)
+{
+    TypeParam scheduler(5);
+    std::vector<std::uint32_t> prices(5, 0);
+    for (Key key = 0; key < 5; ++key)
+    {
+        prices[key] = 100 + key;
+        scheduler.schedule(key);
+    }
+    for (std::uint32_t& price : prices)
+    {
+        price += 1'000; // after they were scheduled
+    }
+    std::vector<std::byte> packet(18); // room for two of eight bytes
+    std::vector<Key> keys;
+    std::vector<const std::byte*> places;
+    const auto write = [&](const Key key, const std::span<std::byte> left) -> std::size_t {
+        if (left.size() < 8)
+        {
+            return 0;
+        }
+        std::memcpy(left.data(), &key, 4);
+        std::memcpy(left.data() + 4, &prices[key], 4);
+        keys.push_back(key);
+        places.push_back(left.data());
+        return 8;
+    };
+    EXPECT_EQ(scheduler.fill(packet, write), 16u);
+    EXPECT_EQ(places, (std::vector<const std::byte*>{ packet.data(), packet.data() + 8 }));
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        Key key = 0;
+        std::uint32_t price = 0;
+        std::memcpy(&key, packet.data() + 8 * i, 4);
+        std::memcpy(&price, packet.data() + 8 * i + 4, 4);
+        EXPECT_EQ(key, keys[i]);
+        EXPECT_EQ(price, 1'100 + key);
+    }
+    EXPECT_EQ(scheduler.fill(packet, write), 16u);
+    EXPECT_EQ(scheduler.fill(packet, write), 8u);
+    EXPECT_EQ(scheduler.fill(packet, write), 0u);
+    std::ranges::sort(keys);
+    EXPECT_EQ(keys, (std::vector<Key>{ 0, 1, 2, 3, 4 }));
+}
+
+TYPED_TEST(Polled, FillRefusesASizeAboveWhatWasLeft)
+{
+    TypeParam scheduler(1);
+    scheduler.schedule(0);
+    std::vector<std::byte> packet(10);
+    EXPECT_THROW(scheduler.fill(packet, [](Key, const std::span<std::byte> left) { return left.size() + 1; }),
+                 std::length_error);
+    EXPECT_TRUE(scheduler.isWaiting(0));
+    EXPECT_EQ(scheduler.fill({}, [](Key, std::span<std::byte>) -> std::size_t { throw std::logic_error("no room"); }),
+              0u);
+}
+
+} // namespace
+} // namespace org::limitless::quotepress

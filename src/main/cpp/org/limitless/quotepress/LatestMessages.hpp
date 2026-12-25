@@ -1,0 +1,188 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <vector>
+
+#include "org/limitless/quotepress/Scheduler.hpp"
+
+namespace org::limitless::quotepress {
+
+/** What a UDP datagram can carry over IPv4: the largest IP packet without the headers of IP and UDP. */
+inline constexpr std::size_t MAX_MESSAGE_SIZE = 65'535 - 20 - 8;
+
+/**
+ * For applications that pass messages on, and want only the latest of each key sent. Each key has a place for its
+ * bytes, and a newer message replaces one that waits. It allocates only when it is made.
+ *
+ * A message is copied into its place, so an application that can make its messages when it is their turn, from data
+ * that it has, does better with a scheduler alone.
+ *
+ * @tparam AnyScheduler Scheduler or WheelScheduler
+ */
+template<typename AnyScheduler = Scheduler>
+class LatestMessages
+{
+  public:
+    struct Message
+    {
+        Key key;
+        std::span<const std::byte> bytes;
+    };
+
+    /**
+     * It asks for keyCount * largest bytes, rounded up to 64 for each key. Most systems provide them only as they are
+     * first used.
+     *
+     * @throws std::invalid_argument for no keys, unusable settings or a largest size of 0 or above MAX_MESSAGE_SIZE
+     */
+    LatestMessages(const std::size_t keyCount, const std::size_t largest, const Settings& settings = {}) :
+      m_scheduler(keyCount, settings),
+      m_sizes(keyCount),
+      m_largest(largest),
+      m_stride((largest + 63) / 64 * 64)
+    {
+        if (largest == 0 || largest > MAX_MESSAGE_SIZE || m_stride > std::numeric_limits<std::size_t>::max() / keyCount)
+        {
+            throw std::invalid_argument("the largest size is out of range");
+        }
+        m_bytes = std::make_unique_for_overwrite<std::byte[]>(keyCount * m_stride);
+    }
+
+    /**
+     * Copies a message, in place of one that waits. After an empty one, the key has nothing to send.
+     *
+     * @return whether there was one
+     * @throws std::length_error if it is larger than the largest. What waits is left as it was.
+     */
+    bool offer(const Key key, const std::span<const std::byte> bytes)
+    {
+        checkSize(bytes.size());
+        if (!bytes.empty())
+        {
+            std::memcpy(placeOf(key), bytes.data(), bytes.size());
+        }
+        return keep(key, bytes.size());
+    }
+
+    /**
+     * Lets the caller write the message where it is kept: to encode it there, or to merge changes into what waits.
+     *
+     * @param write called with the place, as std::span<std::byte> of the largest size, and the size of the message that
+     *              waits there, 0 for none. It returns the new size, 0 if nothing is
+     *              to be sent any more.
+     * @return whether there was a message waiting
+     * @throws std::length_error if the new size is larger than the largest
+     */
+    template<typename Write>
+    bool write(const Key key, Write&& write)
+    {
+        const std::size_t waiting = m_scheduler.isWaiting(key) ? m_sizes[key] : 0;
+        const std::size_t size = write(std::span(placeOf(key), m_largest), waiting);
+        checkSize(size);
+        return keep(key, size);
+    }
+
+    /**
+     * The message to send now, or nothing if none waits. It stays until pop(), so if the output cannot take it, a newer
+     * one can still replace it. The bytes are valid until then, or until the next message of the same key.
+     */
+    [[nodiscard]] std::optional<Message> front()
+    {
+        const auto front = m_scheduler.front();
+        if (!front)
+        {
+            return std::nullopt;
+        }
+        return messageOf(*front);
+    }
+
+    /**
+     * Lets messages be sent, as Polling::poll() does for keys.
+     *
+     * @param send called with a Message, and returns what sending took, or 0 if it could not
+     */
+    template<typename Send>
+    std::size_t poll(const std::size_t most, Send&& send)
+    {
+        return m_scheduler.poll(most, [&](const Key key) { return send(messageOf(key)); });
+    }
+
+    /**
+     * Removes the message that the last front() gave, or a newer one of the same key.
+     *
+     * @param cost 1 to charge all alike, or the size for shares of the bytes
+     */
+    void pop(const double cost = 1.0)
+    {
+        m_scheduler.pop(cost);
+    }
+
+    [[nodiscard]] std::size_t waiting() const noexcept
+    {
+        return m_scheduler.waiting();
+    }
+
+    void count(const Key key, const double amount = 1.0)
+    {
+        m_scheduler.count(key, amount);
+    }
+
+    [[nodiscard]] bool isRebalanceDue() const noexcept
+    {
+        return m_scheduler.isRebalanceDue();
+    }
+
+    void rebalance()
+    {
+        m_scheduler.rebalance();
+    }
+
+    [[nodiscard]] const Popularity& popularity() const noexcept
+    {
+        return m_scheduler.popularity();
+    }
+
+  private:
+    [[nodiscard]] Message messageOf(const Key key) const
+    {
+        return { key, { placeOf(key), m_sizes[key] } };
+    }
+
+    [[nodiscard]] std::byte* placeOf(const Key key) const noexcept
+    {
+        return m_bytes.get() + key * m_stride;
+    }
+
+    void checkSize(const std::size_t size) const
+    {
+        if (size > m_largest)
+        {
+            throw std::length_error("a message is larger than the largest");
+        }
+    }
+
+    bool keep(const Key key, const std::size_t size)
+    {
+        if (size == 0)
+        {
+            return m_scheduler.unschedule(key);
+        }
+        m_sizes[key] = static_cast<std::uint16_t>(size);
+        return !m_scheduler.schedule(key);
+    }
+
+    AnyScheduler m_scheduler;
+    std::vector<std::uint16_t> m_sizes;
+    std::size_t m_largest;
+    std::size_t m_stride;
+    std::unique_ptr<std::byte[]> m_bytes;
+};
+
+} // namespace org::limitless::quotepress

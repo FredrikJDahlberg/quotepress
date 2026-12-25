@@ -11,7 +11,7 @@
 
 namespace org::limitless::quotepress {
 
-/** An instrument, account or whatever else has updates of its own: 0 to the number of keys - 1. */
+/** Whatever has messages of its own, such as an account or a sensor: 0 to the number of keys - 1. */
 using Key = std::uint32_t;
 
 inline constexpr std::uint32_t MAX_BUCKETS = 64;
@@ -54,7 +54,7 @@ struct Settings
 
 /**
  * The factor with which the buckets above the first limit reach the count that the most counted key is expected to
- * have, say from past trades. At least 1.
+ * have, say from the past. At least 1.
  */
 [[nodiscard]] inline double factorFor(const std::uint32_t buckets, const double first, const double highestCount)
 {
@@ -62,7 +62,7 @@ struct Settings
 }
 
 /**
- * Puts keys into buckets by how often they are counted, say by their trades, and gives each bucket its share of the
+ * Puts keys into buckets by how often they are counted and gives each bucket its share of the
  * sends. A key is in the bucket whose limits its count is between, so it moves up at once when it passes one. Bucket 0
  * has the least counted keys.
  *
@@ -198,7 +198,7 @@ class Popularity
     }
 
     /**
-     * Of the sends, while every bucket has updates waiting. Those of the buckets with keys add up to 1. A bucket
+     * Of the sends, while every bucket has keys waiting. Those of the buckets with keys add up to 1. A bucket
      * without has what a key would get that has just reached it.
      */
     [[nodiscard]] double shareOf(const std::uint32_t bucket) const
@@ -317,7 +317,7 @@ class Popularity
 
     void assignShares()
     {
-        // One more for every key than was counted: a key that has not traded yet is not one that never will, and few
+        // One more for every key than was counted: a key that was not counted yet is not one that never will, and few
         // counts say little. Without this, more buckets would make for worse shares.
         std::array<double, MAX_BUCKETS> rates{}; // of each of the bucket's keys
         double sum = 0.0;

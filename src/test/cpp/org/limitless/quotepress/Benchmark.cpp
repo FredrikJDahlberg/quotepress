@@ -1,23 +1,21 @@
-// What the scheduler itself costs, per update, while every key waits: the worst case for next().
+// What the scheduler itself costs, per message, while every key waits: the worst case for front().
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <span>
 #include <vector>
 
+#include "org/limitless/quotepress/LatestMessages.hpp"
 #include "org/limitless/quotepress/Scheduler.hpp"
+#include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace {
 
 using namespace org::limitless::quotepress;
-
-struct Update
-{
-    std::int64_t price;
-    std::int64_t quantity;
-    std::int64_t time;
-};
 
 template<typename Work>
 double nanosOf(const int times, Work&& work)
@@ -37,17 +35,66 @@ double nanosOf(const int times, Work&& work)
     return results[results.size() / 2];
 }
 
+// Sending a message of up to the largest size: written into the output when it is the key's turn, or copied into
+// LatestMessages when it comes and from there to the output.
+void compareMessages(std::int64_t& sum)
+{
+    std::printf("\n%8s %8s %14s %14s\n", "keys", "largest", "written once", "kept, copied");
+    for (const std::size_t largest : { 64u, 1'100u })
+    {
+        constexpr std::size_t KEYS = 10'000;
+        const std::vector<std::byte> input(largest, std::byte{ 1 });
+        std::vector<std::byte> output(largest);
+        const auto messageAt = [&](const std::uint64_t i) {
+            return std::span(input).first(largest / 4 + i * 2'654'435'761u % (largest - largest / 4));
+        };
+        const auto keyAt = [&](const std::uint64_t i) { return static_cast<Key>(i * 2'654'435'761u % KEYS); };
+        Scheduler scheduler(KEYS);
+        LatestMessages messages(KEYS, largest);
+        for (std::uint64_t i = 0; i < KEYS; ++i)
+        {
+            scheduler.count(keyAt(i), 1e6 / (keyAt(i) + 1.0));
+            messages.count(keyAt(i), 1e6 / (keyAt(i) + 1.0));
+        }
+        scheduler.rebalance();
+        messages.rebalance();
+        for (std::uint64_t i = 0; i < KEYS; ++i)
+        {
+            scheduler.schedule(keyAt(i));
+            messages.offer(keyAt(i), messageAt(i));
+        }
+        const double once = nanosOf(500'000, [&](const int i) {
+            scheduler.poll(1, [&](const Key key) {
+                const auto message = messageAt(static_cast<std::uint64_t>(i));
+                std::memcpy(output.data(), message.data(), message.size());
+                sum += static_cast<std::int64_t>(output[0]);
+                scheduler.schedule(key);
+                return 1;
+            });
+        });
+        const double kept = nanosOf(500'000, [&](const int i) {
+            const auto message = messages.front();
+            std::memcpy(output.data(), message->bytes.data(), message->bytes.size());
+            sum += static_cast<std::int64_t>(output[0]);
+            messages.pop();
+            messages.offer(message->key, messageAt(static_cast<std::uint64_t>(i)));
+        });
+        std::printf("%8zu %8zu %11.1f ns %11.1f ns\n", KEYS, largest, once, kept);
+    }
+}
+
 } // namespace
 
 int main()
 {
-    std::printf("%8s %8s %14s %14s %14s %14s\n", "keys", "buckets", "send + offer", "replace", "count", "rebalance");
+    std::printf("%8s %8s %14s %14s %14s %14s %14s\n", "keys", "buckets", "send", "by wheel", "waits already", "count",
+                "rebalance");
     std::int64_t sum = 0;
     for (const std::size_t keys : { 1'000u, 10'000u, 100'000u, 1'000'000u })
     {
         for (const std::uint32_t buckets : { 2u, 10u, 20u })
         {
-            Scheduler<Update> scheduler(keys, { .buckets = buckets });
+            Scheduler scheduler(keys, { .buckets = buckets });
             for (Key key = 0; key < keys; ++key)
             {
                 scheduler.count(key, 1e6 / (key + 1.0));
@@ -57,22 +104,41 @@ int main()
             const auto keyAt = [&](const std::uint64_t i) { return static_cast<Key>(i * 2'654'435'761u % keys); };
             for (std::uint64_t i = 0; i < keys; ++i)
             {
-                scheduler.offer(keyAt(i), { keyAt(i), 1, 0 });
+                scheduler.schedule(keyAt(i));
             }
-            const double send = nanosOf(500'000, [&](const int i) {
-                const auto item = scheduler.next();
-                sum += item->value.price;
-                scheduler.offer(item->key, { item->value.price, i, i });
+            const double send = nanosOf(500'000, [&](int) {
+                scheduler.poll(1, [&](const Key key) {
+                    sum += key;
+                    scheduler.schedule(key); // it has more to send
+                    return 1;
+                });
             });
-            const double replace = nanosOf(500'000, [&](const int i) {
-                sum += scheduler.offer(keyAt(static_cast<std::uint64_t>(i)), { i, i, i }) ? 1 : 0;
+            WheelScheduler wheeled(keys, { .buckets = buckets });
+            for (Key key = 0; key < keys; ++key)
+            {
+                wheeled.count(key, 1e6 / (key + 1.0));
+            }
+            wheeled.rebalance();
+            for (std::uint64_t i = 0; i < keys; ++i)
+            {
+                wheeled.schedule(keyAt(i));
+            }
+            const double byWheel = nanosOf(500'000, [&](int) {
+                wheeled.poll(1, [&](const Key key) {
+                    sum += key;
+                    wheeled.schedule(key); // it has more to send
+                    return 1;
+                });
             });
+            const double again = nanosOf(
+                500'000, [&](const int i) { sum += scheduler.schedule(keyAt(static_cast<std::uint64_t>(i))) ? 1 : 0; });
             const double count =
                 nanosOf(500'000, [&](const int i) { scheduler.count(keyAt(static_cast<std::uint64_t>(i))); });
             const double rebalance = nanosOf(2'000, [&](int) { scheduler.rebalance(); });
-            std::printf("%8zu %8u %11.1f ns %11.1f ns %11.1f ns %11.0f ns\n", keys, buckets, send, replace, count,
-                        rebalance);
+            std::printf("%8zu %8u %11.1f ns %11.1f ns %11.1f ns %11.1f ns %11.0f ns\n", keys, buckets, send, byWheel,
+                        again, count, rebalance);
         }
     }
+    compareMessages(sum);
     return sum == 0 ? 1 : 0; // uses the results, so that the work is not optimized away
 }
