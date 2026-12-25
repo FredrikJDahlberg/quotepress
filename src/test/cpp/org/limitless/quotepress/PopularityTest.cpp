@@ -1,0 +1,213 @@
+#include "org/limitless/quotepress/Popularity.hpp"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+namespace org::limitless::quotepress {
+namespace {
+
+Popularity counted(const std::vector<double>& counts, const Settings& settings)
+{
+    Popularity popularity(counts.size(), settings);
+    for (Key key = 0; key < counts.size(); ++key)
+    {
+        popularity.count(key, counts[key]);
+    }
+    popularity.rebalance();
+    return popularity;
+}
+
+std::vector<std::uint32_t> bucketsOf(const Popularity& popularity)
+{
+    std::vector<std::uint32_t> buckets;
+    for (Key key = 0; key < popularity.keyCount(); ++key)
+    {
+        buckets.push_back(popularity.bucketOf(key));
+    }
+    return buckets;
+}
+
+using Buckets = std::vector<std::uint32_t>;
+
+TEST(Popularity, EachBucketTakesHalfOfWhatIsLeft)
+{
+    // 64 in all: 32 is half, then 16 of 32, then 8 of 16, then both with 4.
+    EXPECT_EQ(bucketsOf(counted({ 16, 4, 32, 4, 8, 0 }, { .buckets = 10 })), (Buckets{ 8, 6, 9, 6, 7, 0 }));
+    EXPECT_EQ(bucketsOf(counted({ 16, 4, 32, 4, 8, 0 }, { .buckets = 3 })), (Buckets{ 1, 0, 2, 0, 0, 0 }));
+}
+
+TEST(Popularity, ADominantKeyHasABucketOfItsOwn)
+{
+    for (const std::uint32_t buckets : { 2u, 10u, 20u, 64u })
+    {
+        const auto popularity = counted({ 1, 2, 90, 3, 4 }, { .buckets = buckets });
+        EXPECT_EQ(popularity.bucketOf(2), buckets - 1);
+        EXPECT_EQ(popularity.keysIn(buckets - 1), 1u);
+    }
+}
+
+TEST(Popularity, KeysNeverCountedAreInTheLowestBucket)
+{
+    EXPECT_EQ(bucketsOf(counted({ 0, 0, 0 }, {})), (Buckets{ 0, 0, 0 }));
+    EXPECT_EQ(bucketsOf(counted({ 0, 5, 0, 5 }, {})), (Buckets{ 0, 9, 0, 9 }));
+    EXPECT_EQ(bucketsOf(counted({ 0, 5, 0, 5 }, { .buckets = 1 })), (Buckets{ 0, 0, 0, 0 }));
+}
+
+TEST(Popularity, KeepsGivenLimits)
+{
+    auto popularity = counted({ 0, 9, 10, 90, 110, 100'000 }, { .limits = { 10, 100 }, .historyPerKey = 1e6 });
+    EXPECT_EQ(popularity.bucketCount(), 3u);
+    EXPECT_EQ(bucketsOf(popularity), (Buckets{ 0, 0, 1, 1, 2, 2 }));
+    popularity.count(1); // at once
+    EXPECT_EQ(popularity.bucketOf(1), 1u);
+    popularity.count(0, 1'000.0);
+    EXPECT_EQ(popularity.bucketOf(0), 2u);
+}
+
+TEST(Popularity, LimitsRiseByAFactor)
+{
+    EXPECT_EQ(risingLimits(3, 10, 10), (std::vector<double>{ 10, 100 }));
+    EXPECT_EQ(risingLimits(2, 5, 10), (std::vector<double>{ 5 }));
+    EXPECT_NEAR(factorFor(10, 10, 100'000), 2.78, 0.01);
+    const auto limits = risingLimits(10, 10, factorFor(10, 10, 100'000));
+    ASSERT_EQ(limits.size(), 9u);
+    EXPECT_NEAR(limits.back() * factorFor(10, 10, 100'000), 100'000, 1e-6);
+    EXPECT_EQ(factorFor(10, 10, 3), 1.0);
+    EXPECT_THROW((void)risingLimits(1, 10, 10), std::invalid_argument);
+    EXPECT_THROW((void)risingLimits(3, 0, 10), std::invalid_argument);
+    EXPECT_THROW((void)risingLimits(3, 10, 0.5), std::invalid_argument);
+}
+
+// A bucket that is empty now may get a key before the next rebalance.
+TEST(Popularity, EveryBucketHasAShare)
+{
+    for (const Settings& settings : { Settings{}, Settings{ .limits = { 10, 100 } } })
+    {
+        for (const auto& counts : { std::vector<double>{ 0, 0 }, std::vector<double>{ 1, 0 } })
+        {
+            const auto popularity = counted(counts, settings);
+            for (std::uint32_t bucket = 0; bucket < popularity.bucketCount(); ++bucket)
+            {
+                EXPECT_GT(popularity.shareOf(bucket), 0.0);
+            }
+        }
+    }
+}
+
+TEST(Popularity, ItsLimitsCanBeUsedAnotherDay)
+{
+    std::vector<double> counts;
+    for (int key = 0; key < 1'000; ++key)
+    {
+        counts.push_back(50'000.0 / (key + 1));
+    }
+    counts.push_back(0.0);
+    const auto past = counted(counts, {});
+    const auto today = counted(counts, { .limits = past.limits() });
+    EXPECT_EQ(bucketsOf(today), bucketsOf(past));
+}
+
+// The table must agree with the counts, whatever was counted and however often the counts were halved.
+TEST(Popularity, KeepsTrackOfItsKeys)
+{
+    Popularity popularity(7, { .buckets = 5, .historyPerKey = 1.0 }); // so that it halves every few counts
+    for (std::uint32_t i = 0; i < 20'000; ++i)
+    {
+        popularity.count((i * i / 7 + i) % 7, 1.0 + i % 3);
+        popularity.rebalance();
+        std::vector<std::size_t> keys(5, 0);
+        for (Key key = 0; key < 7; ++key)
+        {
+            ++keys[popularity.bucketOf(key)];
+        }
+        double shares = 0.0;
+        for (std::uint32_t bucket = 0; bucket < 5; ++bucket)
+        {
+            ASSERT_EQ(popularity.keysIn(bucket), keys[bucket]) << "after " << i;
+            shares += keys[bucket] != 0 ? popularity.shareOf(bucket) : 0.0;
+        }
+        ASSERT_NEAR(shares, 1.0, 1e-9);
+    }
+}
+
+TEST(Popularity, EqualKeysShareABucket)
+{
+    const auto popularity = counted(std::vector(1'000, 3.0), {});
+    EXPECT_EQ(popularity.keysIn(9), 1'000u);
+    EXPECT_NEAR(popularity.shareOf(9), 1.0, 1e-12);
+}
+
+TEST(Popularity, SharesFollowTheExponentAndTheReserve)
+{
+    // With one more for each, a key with 64 and four with 4: 80 % and 20 %, roots of 0.8 and of 4 * 0.2.
+    const std::vector<double> counts{ 63, 3, 3, 3, 3 };
+    const auto byRoot = counted(counts, { .buckets = 2, .reserve = 0.1, .exponent = 0.5 });
+    EXPECT_NEAR(byRoot.shareOf(1), 0.1 / 5 + 0.9 * 0.5, 1e-12);
+    EXPECT_NEAR(byRoot.shareOf(0), 0.1 * 4 / 5 + 0.9 * 0.5, 1e-12);
+    const auto byCount = counted(counts, { .buckets = 2, .reserve = 0.1, .exponent = 1.0 });
+    EXPECT_NEAR(byCount.shareOf(1), 0.1 / 5 + 0.9 * 0.8, 1e-12);
+    const auto alike = counted(counts, { .buckets = 2, .reserve = 0.1, .exponent = 0.0 });
+    EXPECT_NEAR(alike.shareOf(1), 0.2, 1e-12);
+    EXPECT_NEAR(alike.shareOf(0), 0.8, 1e-12);
+}
+
+TEST(Popularity, IsDueOftenAtFirstAndSeldomLater)
+{
+    Popularity popularity(100, { .growth = 0.1, .historyPerKey = 1e6 });
+    EXPECT_FALSE(popularity.isRebalanceDue());
+    std::vector<int> times;
+    for (int trade = 1; trade <= 10'000; ++trade)
+    {
+        popularity.count(static_cast<Key>(trade % 100));
+        if (popularity.isRebalanceDue())
+        {
+            popularity.rebalance();
+            times.push_back(trade);
+        }
+    }
+    EXPECT_EQ(times.front(), 1);
+    EXPECT_LT(times.size(), 90u); // 10 at first, then each 10 % further on: log(1,000) / log(1.1) is 72
+    EXPECT_GT(times.back() - times[times.size() - 2], 500);
+}
+
+// A key that becomes popular late overtakes, because old counts fade.
+TEST(Popularity, ForgetsThePast)
+{
+    Popularity popularity(10, { .historyPerKey = 100 });
+    const auto trade = [&](const Key key, const int count) {
+        for (int i = 0; i < count; ++i)
+        {
+            popularity.count(key);
+            if (popularity.isRebalanceDue())
+            {
+                popularity.rebalance();
+            }
+        }
+    };
+    trade(3, 100'000);
+    EXPECT_EQ(popularity.bucketOf(3), 9u);
+    trade(7, 2'000);
+    EXPECT_EQ(popularity.bucketOf(7), 9u);
+    EXPECT_LT(popularity.bucketOf(3), 9u);
+}
+
+TEST(Popularity, RejectsBadSettings)
+{
+    const auto make = [](const std::size_t keys, const Settings& settings) { Popularity popularity(keys, settings); };
+    EXPECT_NO_THROW(make(1, {}));
+    EXPECT_THROW(make(0, {}), std::invalid_argument);
+    EXPECT_THROW(make(1, { .buckets = 0 }), std::invalid_argument);
+    EXPECT_THROW(make(1, { .buckets = 65 }), std::invalid_argument);
+    EXPECT_THROW(make(1, { .limits = { 100, 10 } }), std::invalid_argument);
+    EXPECT_THROW(make(1, { .limits = { 0, 10 } }), std::invalid_argument);
+    EXPECT_THROW(make(1, { .limits = std::vector(64, 1.0) }), std::invalid_argument);
+    EXPECT_THROW(make(1, { .reserve = 0.0 }), std::invalid_argument);
+    EXPECT_THROW(make(1, { .exponent = std::numeric_limits<double>::quiet_NaN() }), std::invalid_argument);
+}
+
+} // namespace
+} // namespace org::limitless::quotepress

@@ -1,0 +1,352 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
+namespace org::limitless::quotepress {
+
+/** An instrument, account or whatever else has updates of its own: 0 to the number of keys - 1. */
+using Key = std::uint32_t;
+
+inline constexpr std::uint32_t MAX_BUCKETS = 64;
+
+/** None of these depends on how fast a system is. */
+struct Settings
+{
+    std::uint32_t buckets = 10; // unless limits are given
+    /**
+     * The count from which a key is in bucket 1, 2 and so on, such as 10 and 100 for three buckets. They are rounded to
+     * within about 6 %. risingLimits() makes some, and Popularity::limits() gives those of a past day. Without any, the
+     * limits follow the counts.
+     */
+    std::vector<double> limits = {};
+    double reserve = 0.1;       // the share of all sends that goes to the keys alike; above 0, at most 1
+    double exponent = 0.5;      // 0 treats all keys alike, 1 shares by count; 0.5 gives the freshest data on average
+    double growth = 0.1;        // a rebalance is due when the counts have grown by this share
+    double historyPerKey = 100; // the counts are halved when they average more than this
+};
+
+/**
+ * Limits for Settings::limits that rise by the same factor from bucket to bucket: 3, 10 and 10 give 10 and 100.
+ *
+ * @throws std::invalid_argument for fewer than 2 buckets, a first limit that is not above 0 or a factor below 1
+ */
+[[nodiscard]] inline std::vector<double> risingLimits(const std::uint32_t buckets, const double first,
+                                                      const double factor)
+{
+    if (buckets < 2 || buckets > MAX_BUCKETS || !(first > 0.0) || !(factor >= 1.0))
+    {
+        throw std::invalid_argument("limits need 2 to 64 buckets, a first limit above 0 and a factor of at least 1");
+    }
+    std::vector<double> limits{ first };
+    while (limits.size() + 1 < buckets)
+    {
+        limits.push_back(limits.back() * factor);
+    }
+    return limits;
+}
+
+/**
+ * The factor with which the buckets above the first limit reach the count that the most counted key is expected to
+ * have, say from past trades. At least 1.
+ */
+[[nodiscard]] inline double factorFor(const std::uint32_t buckets, const double first, const double highestCount)
+{
+    return buckets < 2 ? 1.0 : std::max(1.0, std::pow(highestCount / first, 1.0 / (buckets - 1)));
+}
+
+/**
+ * Puts keys into buckets by how often they are counted, say by their trades, and gives each bucket its share of the
+ * sends. A key is in the bucket whose limits its count is between, so it moves up at once when it passes one. Bucket 0
+ * has the least counted keys.
+ *
+ * Limits that are not given are chosen so that each bucket, from the top, has about half of the counts left; bucket 0
+ * has the rest. Keys are never sorted: a table has the number of keys and their counts for each range of counts, eight
+ * for every doubling, so the time a rebalance takes does not depend on the number of keys.
+ *
+ * A bucket's share is what its keys would get if each had a rate proportional to count^exponent, plus the reserve.
+ */
+class Popularity
+{
+  public:
+    /** @throws std::invalid_argument for no keys or unusable settings */
+    Popularity(const std::size_t keyCount, const Settings& settings) : m_settings(settings), m_counts(keyCount, 0.0)
+    {
+        const auto isBetween = [](const double value, const double low, const double high) {
+            return value >= low && value <= high; // false for a NaN
+        };
+        if (keyCount == 0 || keyCount >= UINT32_MAX)
+        {
+            throw std::invalid_argument("there must be at least one key, and fewer than 2^32 - 1");
+        }
+        if (!settings.limits.empty())
+        {
+            m_settings.buckets =
+                static_cast<std::uint32_t>(std::min<std::size_t>(settings.limits.size(), MAX_BUCKETS)) + 1;
+        }
+        if (m_settings.buckets == 0 || m_settings.buckets > MAX_BUCKETS)
+        {
+            throw std::invalid_argument("there must be 1 to 64 buckets");
+        }
+        if (!std::ranges::all_of(settings.limits, [&](const double limit) { return isBetween(limit, 0.01, 1e12); }) ||
+            !std::ranges::is_sorted(settings.limits))
+        {
+            throw std::invalid_argument("the limits must be above 0 and ascending");
+        }
+        if (!isBetween(settings.reserve, 1e-6, 1.0) || !isBetween(settings.exponent, 0.0, 1.0) ||
+            !isBetween(settings.growth, 0.0, 1e6) || !isBetween(settings.historyPerKey, 1.0, 1e12))
+        {
+            throw std::invalid_argument("a setting is out of range");
+        }
+        m_ranges[0].keys = keyCount;
+        rebalance();
+    }
+
+    /**
+     * Also how to start from past counts: add them, scaled to the weight they are to have, and rebalance.
+     *
+     * @param amount not negative
+     */
+    void count(const Key key, const double amount = 1.0)
+    {
+        double& value = m_counts[key];
+        const double added = amount * m_unit;
+        auto& from = m_ranges[rangeOf(value)];
+        const double before = value;
+        value += added;
+        auto& to = m_ranges[rangeOf(value)];
+        --from.keys;
+        from.count = from.keys == 0 ? 0.0 : from.count - before; // leaves no rounding behind
+        ++to.keys;
+        to.count += value;
+        m_total += added;
+    }
+
+    /** Whether the counts have grown enough since the last rebalance to be worth another. */
+    [[nodiscard]] bool isRebalanceDue() const noexcept
+    {
+        return m_total > m_totalThen && m_total - m_totalThen >= m_settings.growth * m_totalThen;
+    }
+
+    /** Sets the limits, unless they were given, and the shares. */
+    void rebalance()
+    {
+        // Rather than halve all counts, let the counts to come weigh twice as much.
+        while (m_total > m_settings.historyPerKey * static_cast<double>(m_counts.size()) * m_unit)
+        {
+            m_unit *= 2.0;
+        }
+        if (m_unit > MAX_UNIT)
+        {
+            rescale();
+        }
+        m_totalThen = m_total;
+
+        if (m_settings.limits.empty())
+        {
+            chooseLimits();
+        }
+        else
+        {
+            for (std::uint32_t bucket = 1; bucket < bucketCount(); ++bucket)
+            {
+                m_firstRange[bucket] = nearestRange(m_settings.limits[bucket - 1] * m_unit);
+            }
+        }
+        sumBuckets();
+        assignShares();
+    }
+
+    [[nodiscard]] std::size_t keyCount() const noexcept
+    {
+        return m_counts.size();
+    }
+
+    [[nodiscard]] std::uint32_t bucketCount() const noexcept
+    {
+        return m_settings.buckets;
+    }
+
+    /** By the count that the key has now. */
+    [[nodiscard]] std::uint32_t bucketOf(const Key key) const
+    {
+        return m_bucketOfRange[rangeOf(m_counts[key])];
+    }
+
+    /** The limits as of the last rebalance, for Settings::limits. Buckets with the same limit are empty but the last.
+     */
+    [[nodiscard]] std::vector<double> limits() const
+    {
+        std::vector<double> limits;
+        for (std::uint32_t bucket = 1; bucket < bucketCount(); ++bucket)
+        {
+            limits.push_back(startOf(m_firstRange[bucket]) / m_unit);
+        }
+        return limits;
+    }
+
+    /** At the last rebalance. */
+    [[nodiscard]] std::size_t keysIn(const std::uint32_t bucket) const
+    {
+        return m_buckets[bucket].keys;
+    }
+
+    /**
+     * Of the sends, while every bucket has updates waiting. Those of the buckets with keys add up to 1. A bucket
+     * without has what a key would get that has just reached it.
+     */
+    [[nodiscard]] double shareOf(const std::uint32_t bucket) const
+    {
+        return m_buckets[bucket].share;
+    }
+
+    /** What every key gets at least: its part of the reserve. */
+    [[nodiscard]] double leastShare() const
+    {
+        return m_settings.reserve / static_cast<double>(m_counts.size());
+    }
+
+  private:
+    // Range 0 is for keys never counted. The others start at 2^LOWEST_POWER, eight for every doubling: the exponent and
+    // the first three bits of the fraction of a double. Counts beyond either end are in the range at that end.
+    static constexpr int LOWEST_POWER = -8;
+    static constexpr std::size_t RANGES = 1 + 128 * 8;
+    static constexpr int RANGE_SHIFT = 52 - 3;
+    static constexpr std::uint64_t LOWEST_BITS = static_cast<std::uint64_t>(1023 + LOWEST_POWER) << 3;
+    static constexpr double MAX_UNIT = 0x1.0p64;
+
+    struct Bucket
+    {
+        std::size_t keys = 0;
+        double count = 0.0;
+        double share = 0.0;
+    };
+
+    struct Range
+    {
+        std::size_t keys = 0;
+        double count = 0.0;
+    };
+
+    [[nodiscard]] static std::size_t rangeOf(const double count) noexcept
+    {
+        if (count <= 0.0)
+        {
+            return 0;
+        }
+        const std::uint64_t bits = std::bit_cast<std::uint64_t>(count) >> RANGE_SHIFT;
+        return bits <= LOWEST_BITS ? 1 : std::min<std::size_t>(bits - LOWEST_BITS + 1, RANGES - 1);
+    }
+
+    [[nodiscard]] static double startOf(const std::size_t range) noexcept
+    {
+        return std::bit_cast<double>((LOWEST_BITS + range - 1) << RANGE_SHIFT);
+    }
+
+    [[nodiscard]] static std::size_t nearestRange(const double limit) noexcept
+    {
+        const std::size_t range = rangeOf(limit);
+        return range + 1 < RANGES && startOf(range + 1) - limit < limit - startOf(range) ? range + 1 : range;
+    }
+
+    /** Needed so rarely, after 64 halvings, that going through all keys does not matter. */
+    void rescale()
+    {
+        m_ranges.fill({});
+        m_total = 0.0;
+        for (double& value : m_counts)
+        {
+            value /= m_unit;
+            auto& range = m_ranges[rangeOf(value)];
+            ++range.keys;
+            range.count += value;
+            m_total += value;
+        }
+        m_unit = 1.0;
+    }
+
+    void chooseLimits()
+    {
+        std::uint32_t bucket = bucketCount() - 1;
+        double left = m_total;
+        double taken = 0.0;
+        std::size_t lowest = 1;
+        for (std::size_t range = RANGES - 1; range > 0 && bucket > 0; --range)
+        {
+            if (m_ranges[range].keys == 0)
+            {
+                continue;
+            }
+            lowest = range;
+            taken += m_ranges[range].count;
+            if (taken >= 0.5 * left)
+            {
+                m_firstRange[bucket--] = range;
+                left -= taken;
+                taken = 0.0;
+            }
+        }
+        // The counted keys ran out first: the other buckets are empty, and bucket 0 has the keys never counted.
+        for (; bucket > 0; --bucket)
+        {
+            m_firstRange[bucket] = lowest;
+        }
+    }
+
+    void sumBuckets()
+    {
+        m_buckets.fill({});
+        std::uint32_t bucket = 0;
+        for (std::size_t range = 0; range < RANGES; ++range)
+        {
+            while (bucket + 1 < bucketCount() && m_firstRange[bucket + 1] <= range)
+            {
+                ++bucket;
+            }
+            m_bucketOfRange[range] = static_cast<std::uint8_t>(bucket);
+            m_buckets[bucket].keys += m_ranges[range].keys;
+            m_buckets[bucket].count += m_ranges[range].count;
+        }
+    }
+
+    void assignShares()
+    {
+        // One more for every key than was counted: a key that has not traded yet is not one that never will, and few
+        // counts say little. Without this, more buckets would make for worse shares.
+        std::array<double, MAX_BUCKETS> rates{}; // of each of the bucket's keys
+        double sum = 0.0;
+        for (std::uint32_t index = 0; index < bucketCount(); ++index)
+        {
+            const auto& bucket = m_buckets[index];
+            const auto keys = static_cast<double>(bucket.keys);
+            const double limit = index == 0 ? 0.0 : startOf(m_firstRange[index]);
+            const double perKey = (bucket.keys != 0 ? bucket.count / keys : limit) / m_unit + 1.0;
+            rates[index] = std::pow(perKey, m_settings.exponent);
+            sum += keys * rates[index];
+        }
+        for (std::uint32_t index = 0; index < bucketCount(); ++index)
+        {
+            auto& bucket = m_buckets[index];
+            const auto keys = static_cast<double>(std::max<std::size_t>(bucket.keys, 1));
+            bucket.share = keys * (leastShare() + (1.0 - m_settings.reserve) * rates[index] / sum);
+        }
+    }
+
+    Settings m_settings;
+    std::vector<double> m_counts; // in units of 1 / m_unit
+    std::array<Range, RANGES> m_ranges{};
+    std::array<std::uint8_t, RANGES> m_bucketOfRange{};
+    std::array<std::size_t, MAX_BUCKETS> m_firstRange{}; // of each bucket but 0
+    std::array<Bucket, MAX_BUCKETS> m_buckets{};
+    double m_unit = 1.0; // what a count of 1 adds now; a power of 2
+    double m_total = 0.0;
+    double m_totalThen = 0.0; // at the last rebalance
+};
+
+} // namespace org::limitless::quotepress
