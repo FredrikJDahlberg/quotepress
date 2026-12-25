@@ -142,6 +142,13 @@ class Scheduler : public Polling<Scheduler>
         takeShares();
     }
 
+    /** Lets the counts so far weigh less: see Popularity::fade(). What waits stays in the bucket it was put in. */
+    void fade(const double factor)
+    {
+        m_popularity.fade(factor);
+        takeShares();
+    }
+
     [[nodiscard]] const Popularity& popularity() const noexcept
     {
         return m_popularity;

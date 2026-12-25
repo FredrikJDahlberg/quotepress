@@ -35,4 +35,7 @@ jobs:
         run: |
           build/quotepress_simulation
           build/quotepress_book_simulation
+          build/quotepress_queue_simulation
+          build/quotepress_warrant_simulation
+          build/quotepress_two_class_simulation
           build/quotepress_benchmark

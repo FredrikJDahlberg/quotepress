@@ -1,0 +1,170 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <stdexcept>
+#include <vector>
+
+#include "org/limitless/quotepress/Polling.hpp"
+#include "org/limitless/quotepress/Popularity.hpp"
+
+namespace org::limitless::quotepress {
+
+/**
+ * Keys that take turns, one message each, without weights. For keys of which too little is counted to tell them apart,
+ * and whose messages are of about the same size. A key waits for no more than one message of each other key, or two of
+ * them while keys are counted.
+ */
+class RoundRobin : public Polling<RoundRobin>
+{
+  public:
+    /** @throws std::invalid_argument for no keys */
+    explicit RoundRobin(const std::size_t keyCount) : m_slots(keyCount)
+    {
+        if (keyCount == 0 || keyCount >= NONE)
+        {
+            throw std::invalid_argument("there must be at least one key, and fewer than 2^32 - 1");
+        }
+    }
+
+    /**
+     * To be called when a key has something to send. If it waits already, it keeps its place.
+     *
+     * @return whether it did not wait already
+     */
+    bool schedule(const Key key)
+    {
+        if (isWaiting(key))
+        {
+            onScheduledAgain(key);
+            return false;
+        }
+        append(key, Line::USUAL);
+        ++m_waiting;
+        return true;
+    }
+
+    /**
+     * To be called when a key has nothing to send after all. Not for the key that front() gave, between front() and
+     * pop(); poll() and fill() allow it.
+     *
+     * @return whether it waited
+     */
+    bool unschedule(const Key key)
+    {
+        if (!isWaiting(key))
+        {
+            return false;
+        }
+        leave(key);
+        return true;
+    }
+
+    /** The key whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
+    [[nodiscard]] std::optional<Key> front()
+    {
+        if (m_waiting == 0)
+        {
+            return std::nullopt;
+        }
+        const Key counted = m_lines[index(Line::COUNTED)].first;
+        const Key usual = m_lines[index(Line::USUAL)].first;
+        m_isFrontCounted = counted != NONE && (usual == NONE || !m_wasCounted);
+        m_front = m_isFrontCounted ? counted : usual;
+        return m_front;
+    }
+
+    /** To be called when the key that the last front() gave has sent. Once for each front() that gave one. */
+    void pop(const double /* cost */ = 1.0)
+    {
+        m_wasCounted = m_isFrontCounted;
+        leave(m_front);
+    }
+
+    [[nodiscard]] bool isWaiting(const Key key) const
+    {
+        return m_slots[key].line != Line::NONE;
+    }
+
+    /** How many keys wait. */
+    [[nodiscard]] std::size_t waiting() const noexcept
+    {
+        return m_waiting;
+    }
+
+    /**
+     * If the key waits, it goes before those that were not counted, as when somebody has just shown interest in it.
+     * They still get every other turn, however much is counted. Nothing is remembered.
+     */
+    void count(const Key key, const double /* amount */ = 1.0)
+    {
+        if (m_slots[key].line == Line::USUAL)
+        {
+            remove(key);
+            append(key, Line::COUNTED);
+        }
+    }
+
+  private:
+    static constexpr Key NONE = std::numeric_limits<Key>::max();
+
+    enum class Line : std::uint8_t
+    {
+        USUAL,
+        COUNTED,
+        NONE,
+    };
+
+    struct Slot
+    {
+        Key previous = RoundRobin::NONE;
+        Key next = RoundRobin::NONE;
+        Line line = Line::NONE;
+    };
+
+    struct Ends
+    {
+        Key first = NONE;
+        Key last = NONE;
+    };
+
+    [[nodiscard]] static constexpr std::size_t index(const Line line) noexcept
+    {
+        return static_cast<std::size_t>(line);
+    }
+
+    void append(const Key key, const Line line)
+    {
+        auto& ends = m_lines[index(line)];
+        m_slots[key] = { ends.last, NONE, line };
+        (ends.last != NONE ? m_slots[ends.last].next : ends.first) = key;
+        ends.last = key;
+    }
+
+    void remove(const Key key)
+    {
+        const auto& slot = m_slots[key];
+        auto& ends = m_lines[index(slot.line)];
+        (slot.previous != NONE ? m_slots[slot.previous].next : ends.first) = slot.next;
+        (slot.next != NONE ? m_slots[slot.next].previous : ends.last) = slot.previous;
+    }
+
+    void leave(const Key key)
+    {
+        remove(key);
+        m_slots[key].line = Line::NONE;
+        --m_waiting;
+    }
+
+    std::vector<Slot> m_slots;
+    std::array<Ends, 2> m_lines{};
+    std::size_t m_waiting = 0;
+    Key m_front = 0;
+    bool m_isFrontCounted = false;
+    bool m_wasCounted = false; // the last that was sent
+};
+
+} // namespace org::limitless::quotepress

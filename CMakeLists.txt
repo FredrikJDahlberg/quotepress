@@ -36,23 +36,30 @@ if(QUOTEPRESS_BUILD_TESTS)
 
     add_executable(quotepress_tests
             ${TEST_PATH}/AllMessagesTest.cpp
+            ${TEST_PATH}/DrrSchedulerTest.cpp
             ${TEST_PATH}/LatestMessagesTest.cpp
             ${TEST_PATH}/OutputLimitTest.cpp
             ${TEST_PATH}/PollingTest.cpp
             ${TEST_PATH}/PopularityTest.cpp
             ${TEST_PATH}/RateLimitTest.cpp
             ${TEST_PATH}/SchedulerTest.cpp
+            ${TEST_PATH}/TwoClassSchedulerTest.cpp
             ${TEST_PATH}/WheelSchedulerTest.cpp)
     target_link_libraries(quotepress_tests PRIVATE quotepress GTest::gtest_main)
     gtest_discover_tests(quotepress_tests)
 
     add_executable(quotepress_simulation ${TEST_PATH}/Simulation.cpp)
     add_executable(quotepress_book_simulation ${TEST_PATH}/BookSimulation.cpp)
-    foreach(target IN ITEMS quotepress_simulation quotepress_book_simulation)
+    add_executable(quotepress_queue_simulation ${TEST_PATH}/QueueSimulation.cpp)
+    add_executable(quotepress_warrant_simulation ${TEST_PATH}/WarrantSimulation.cpp)
+    add_executable(quotepress_two_class_simulation ${TEST_PATH}/TwoClassSimulation.cpp)
+    foreach(target IN ITEMS quotepress_simulation quotepress_book_simulation quotepress_queue_simulation
+            quotepress_warrant_simulation quotepress_two_class_simulation)
         target_include_directories(${target} PRIVATE src/test/cpp)
     endforeach()
     add_executable(quotepress_benchmark ${TEST_PATH}/Benchmark.cpp)
-    foreach(target IN ITEMS quotepress_tests quotepress_simulation quotepress_book_simulation quotepress_benchmark)
+    foreach(target IN ITEMS quotepress_tests quotepress_simulation quotepress_book_simulation quotepress_queue_simulation
+            quotepress_warrant_simulation quotepress_two_class_simulation quotepress_benchmark)
         target_link_libraries(${target} PRIVATE quotepress)
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
         if(QUOTEPRESS_SANITIZE)

@@ -162,6 +162,13 @@ class WheelScheduler : public Polling<WheelScheduler>
         takeWeights();
     }
 
+    /** Lets the counts so far weigh less: see Popularity::fade(). What waits keeps its turn. */
+    void fade(const double factor)
+    {
+        m_popularity.fade(factor);
+        takeWeights();
+    }
+
     [[nodiscard]] const Popularity& popularity() const noexcept
     {
         return m_popularity;

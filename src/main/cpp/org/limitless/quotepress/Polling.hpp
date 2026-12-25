@@ -15,9 +15,9 @@ namespace org::limitless::quotepress {
  * and isWaiting().
  *
  * A callback may schedule and count any keys. If it schedules the key that it is called for, because there is more to
- * send, the key goes last in its line. If it finds that the key has nothing to send after all, it calls
- * unschedule(key) and returns 0: the next key is then called at once, and nothing is charged. It must not call
- * poll(), fill(), front() or pop().
+ * send, the key goes last in its line, or with DrrScheduler stays first until its quantum is spent. If it finds that
+ * the key has nothing to send after all, it calls unschedule(key) and returns 0: the next key is then called at once,
+ * and nothing is charged. It must not call poll(), fill(), front() or pop().
  */
 template<typename AnyScheduler>
 class Polling

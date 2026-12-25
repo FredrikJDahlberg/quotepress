@@ -86,7 +86,8 @@ With a scheduler alone, a callback may `schedule` and `count` any keys.
 - A message must fit an empty packet, or its key holds up the others. If there is more to send than that, send what fits
   and `schedule` it again.
 
-The other two have a scheduler inside:
+The other two have a scheduler inside, `DrrScheduler` in `AllMessages` and `Scheduler` in `LatestMessages` unless another is
+given:
 
 ```cpp
 AllMessages events(keyCount, 1'100, { .messages = 100'000, .perKey = 10'000 }); // the largest size; the room
@@ -112,6 +113,44 @@ carry over IPv4. `AllMessages` has one room for all keys; without `perKey`, one 
 `WheelScheduler` has the same functions as `Scheduler`, but each key has a turn of its own, in a timing wheel, and pays for
 its own bytes. The buckets only set the weights. The wheel turns by cost, not by time: it needs no clock and goes straight
 to the next key that waits.
+
+### Deficit round robin
+
+`DrrScheduler` has the same functions too. It is the deficit round robin of Shreedhar and Varghese, with weights that
+follow the counts: each key that waits is given a quantum in proportion to its weight at its turn, and sends until that
+is spent. What it spends too much, it pays back from the next.
+
+Which scheduler to use:
+
+| | Fair between | Suits |
+|---|---|---|
+| `DrrScheduler` | Keys that keep waiting, by bytes, within a fixed bound | Keys that have several messages waiting |
+| `WheelScheduler` | Keys, by bytes | Keys with one message at a time, or low delays for popular keys |
+| `Scheduler` | Buckets only | When nearly all keys wait, and messages are of similar sizes |
+| `RoundRobin` | Keys, by messages | Keys that are too seldom counted to tell apart, with messages of similar sizes |
+| `TwoClassScheduler` | Two classes, by bytes | Some keys to weight, and many others that change all the time but are seldom counted |
+
+- With `Scheduler`, the share of a bucket goes to those of its keys that wait. **If only a few unpopular keys are busy,
+  each can get far more than a popular one**, and the queues of the popular keys then grow without end.
+- With `DrrScheduler`, a key with a single message at a time sends at most once for each round. It is still favored, as
+  less popular keys miss rounds, but by no more than about `rounds` times.
+- Its last argument, `rounds`, is 16 by default. More make for shorter bursts and lower delays, but more keys to go past.
+
+### Two classes
+
+`TwoClassScheduler` gives each of two classes a fixed share of the bandwidth. The first keys are weighted by their
+counts, with `DrrScheduler` or another. The others take turns, one message each, so how long one waits depends on how many
+there are and not on how often they change. What a class does not use, the other gets.
+
+```cpp
+TwoClassScheduler<> scheduler(1'000, 60'000, 0.8); // keys 0 to 999 are weighted, and have 80 % while all wait
+
+scheduler.schedule(key);
+scheduler.count(key); // of those that take turns, one that waits then goes before the ones that were not counted
+```
+
+- Make the share of the weighted class larger than what it needs. If it is smaller, its queues grow.
+- With only the latest message kept for the keys that take turns, more changes of them are merged and none waits longer.
 
 ### Bandwidth
 
@@ -154,6 +193,17 @@ Settings{ .buckets = 10 }                                     // ten that follow
 ```
 
 Counts that average more than `historyPerKey` are halved, also with limits that are given.
+
+When little is counted, that is seldom reached: with 10,000 keys and the default, a halving takes 500,000 counts. Then let
+the counts fade at regular times, so that keys which are not counted any more lose their rank:
+
+```cpp
+scheduler.fade(0.5); // what was counted so far weighs half as much from now on
+```
+
+The time from one halving to the next should be long enough for a popular key to be counted ten times or more. **If it is
+much shorter, fading does harm**: see the simulation of warrants. Do not let counts fade while nothing can be counted,
+such as at night.
 
 | Setting | Default | |
 |---|---|---|
@@ -251,6 +301,93 @@ average update takes if sent by itself. By count with limits 10 and 100, mean ag
 - The wheel's strength is precision: a test finds each key within 1 % of its share of the bytes, whatever the sizes.
 - Limits that follow the counts, charged by size, can make for very long waits: up to 38,223.
 
+### Queues: when every message is kept
+
+`quotepress_queue_simulation [seed]` has messages of 157 and 1,100 bytes, of which none is merged. Ten of 2,000 keys are
+popular, each with 200 counts against 1. Times are in average messages, for seed 1.
+
+How far the key that is furthest from it is from its fair share of the bytes, while all shown keep waiting, and the mean
+delay of the popular keys' messages when they send 80 % of their share and the others always have more:
+
+| Others that wait | 1 | 100 | 1,990 |
+|---|---|---|---|
+| Round robin | 0.27 × / 9 | 0.25 × / 301 | 0.25 × / 5,625 |
+| `Scheduler` | **603 × / 309,544** | 0.08 × / 289,927 | 0.25 × / 12 |
+| `WheelScheduler` | 1.00 × / 5 | 1.00 × / 15 | 1.00 × / 265 |
+| `DrrScheduler`, 1 round | 1.00 × / 14 | 1.00 × / 522 | 1.00 × / 3,950 |
+| `DrrScheduler`, 16 rounds | 1.00 × / 6 | 1.00 × / 42 | 1.00 × / 360 |
+| `DrrScheduler`, 64 rounds | 1.00 × / 6 | 1.00 × / 19 | 1.00 × / 278 |
+
+The delays of 309,544 and 289,927 have no limit: they grow with the length of the simulation.
+
+A market in which trades set the weights, and other keys become popular every 50,000. Mean delay of the popular keys'
+messages / of the others':
+
+| | Load 0.7 | Load 0.95 | Load 0.7 and bursts |
+|---|---|---|---|
+| Round robin | 2.9 / 2.7 | 27 / 8 | 1,076 / 558 |
+| `Scheduler` | 2.8 / 2.8 | 12 / 20 | 80 / 1,055 |
+| `WheelScheduler` | 1.9 / 3.5 | 4.5 / 25 | 352 / 922 |
+| `DrrScheduler` | 2.7 / 2.9 | 12 / 19 | 544 / 825 |
+
+### Warrants: many changes and few trades
+
+`quotepress_warrant_simulation [seed]` has 10,000 warrants on 100 underlyings. When one of those moves, all its warrants
+change at once. There is one trade for each 1,000 sends, most of them in 20 warrants, and those are replaced by others
+three times. Each of them trades about every 23,500 sends.
+
+Mean age, in sends, of the warrants that trade now: for how long a newer price has been waiting. Means of seeds 1 to 8:
+
+| | Counts halved every | All kept, load 0.9 | Latest, load 0.9 | Latest, load 2 | Latest, load 4 |
+|---|---|---|---|---|---|
+| Round robin | | 141 | 13 | 513 | 1,829 |
+| `Scheduler` | never | 254 | 28 | 280 | 538 |
+| | 400,000 | 153 | 19 | 180 | 366 |
+| | 100,000 | 231 | 28 | 250 | 490 |
+| | 25,000 | 764 | 84 | 897 | 1,360 |
+| `WheelScheduler` | never | 19 | 2.2 | 114 | 447 |
+| | 400,000 | **13** | **1.6** | **79** | **329** |
+| | 100,000 | 14 | 1.9 | 97 | 421 |
+| | 25,000 | 38 | 4.8 | 240 | 940 |
+| `DrrScheduler` | never | 31 | 11 | 187 | 651 |
+| | 400,000 | 25 | 10 | 163 | 573 |
+| | 100,000 | 29 | 12 | 218 | 786 |
+| | 25,000 | 55 | 17 | 331 | 1,301 |
+
+- `WheelScheduler` keeps the traded warrants the freshest, also when every change is kept.
+- Halving every 17 trades of a warrant that trades helps with every scheduler and load. Every 4 is no clear gain, and
+  every one is worse than never.
+- `Scheduler` is worse than round robin while the load is below 1: there are few warrants in the higher buckets, and many
+  in the lowest that wait.
+
+### Ordinary books and quoted ones: two classes
+
+`quotepress_two_class_simulation [seed [market makers]]` has 1,000 ordinary books with 30,000 changes a second, all of
+which are sent, and 60,000 books of warrants, of which only the latest is. When an underlying ticks, all market makers
+requote its warrants at once, but only those whose rounded price changes. A few of the 200 underlyings have most of the
+warrants and of the ticks. Each of 6 market makers sends 10,000 updates a second when the market is calm and 50,000 when
+it is busy.
+
+When it is busy, the mean delay of the ordinary books' messages / the longest wait of a warrant, in milliseconds. Means of
+seeds 1 to 4:
+
+| Messages a second | 50,000 | 100,000 | 200,000 |
+|---|---|---|---|
+| One round robin | 5,388 / 466 | 1,141 / 185 | 170 / 66 |
+| One `Scheduler` | 456 / 1,274 | 0.05 / 280 | 0.01 / 75 |
+| One `WheelScheduler` | 27 / 1,582 | 2.1 / 325 | 0.4 / 88 |
+| One `DrrScheduler` | 83 / 1,422 | 32 / 278 | 13 / 78 |
+| **Two classes, 80 %** | **0.07** / 1,463 | **0.02** / 280 | **0.01** / 75 |
+| Two classes, 50 % | 979 / 1,090 | 0.04 / 280 | 0.01 / 75 |
+
+- With two classes, the ordinary books do not notice how many warrants there are or how often they are quoted, nor when
+  thousands of them change at once.
+- The warrants' longest wait is about the same as with one of the weighted schedulers for all.
+- A share of 50 % is too little at 50,000 messages a second, as the ordinary books need 60 %.
+- A warrant whose update waits when it trades is sent within about 0.1 ms, instead of after 18 to 530 ms with one of the
+  weighted schedulers for all.
+- With 8 market makers, more is merged, and the warrants' longest wait is up to 18 % longer.
+
 The simulations do not cover `OutputLimit` and `RateLimit`. A test runs all three parts together.
 These are synthetic flows, not recorded ones. Try it on your own before relying on a setting.
 
@@ -258,30 +395,31 @@ These are synthetic flows, not recorded ones. Try it on your own before relying 
 
 `quotepress_benchmark` on an Apple M1 Pro, median of nine runs, while all keys wait:
 
-| Keys | Buckets | Send, `Scheduler` | Send, `WheelScheduler` | Schedule a key that waits | Count | Rebalance |
-|---|---|---|---|---|---|---|
-| 1,000 | 2 | 11 ns | 38 ns | 2.1 ns | 8 ns | 4.1 µs |
-| 1,000 | 10 | 13 ns | 38 ns | 2.1 ns | 8 ns | 4.4 µs |
-| 1,000 | 20 | 13 ns | 39 ns | 2.1 ns | 8 ns | 4.4 µs |
-| 10,000 | 2 | 10 ns | 45 ns | 2.1 ns | 6 ns | 4.2 µs |
-| 10,000 | 10 | 14 ns | 43 ns | 2.1 ns | 8 ns | 4.3 µs |
-| 10,000 | 20 | 14 ns | 43 ns | 2.1 ns | 8 ns | 4.4 µs |
-| 100,000 | 2 | 10 ns | 52 ns | 2.1 ns | 5 ns | 4.5 µs |
-| 100,000 | 10 | 14 ns | 59 ns | 2.2 ns | 8 ns | 4.4 µs |
-| 100,000 | 20 | 13 ns | 49 ns | 2.1 ns | 8 ns | 4.5 µs |
-| 1,000,000 | 2 | 31 ns | 176 ns | 3.4 ns | 16 ns | 4.2 µs |
-| 1,000,000 | 10 | 17 ns | 120 ns | 3.5 ns | 21 ns | 4.4 µs |
-| 1,000,000 | 20 | 17 ns | 124 ns | 3.4 ns | 20 ns | 4.4 µs |
+| Keys | Buckets | Send, `Scheduler` | Send, `WheelScheduler` | Send, `DrrScheduler` | Schedule a key that waits | Count | Rebalance |
+|---|---|---|---|---|---|---|---|
+| 1,000 | 2 | 11 ns | 38 ns | 62 ns | 2.1 ns | 8 ns | 4.1 µs |
+| 1,000 | 10 | 13 ns | 38 ns | 17 ns | 2.1 ns | 8 ns | 4.4 µs |
+| 1,000 | 20 | 13 ns | 39 ns | 17 ns | 2.1 ns | 8 ns | 4.4 µs |
+| 10,000 | 2 | 10 ns | 45 ns | 100 ns | 2.1 ns | 6 ns | 4.2 µs |
+| 10,000 | 10 | 14 ns | 43 ns | 25 ns | 2.1 ns | 8 ns | 4.3 µs |
+| 10,000 | 20 | 14 ns | 43 ns | 24 ns | 2.1 ns | 8 ns | 4.4 µs |
+| 100,000 | 2 | 10 ns | 52 ns | 114 ns | 2.1 ns | 5 ns | 4.5 µs |
+| 100,000 | 10 | 14 ns | 59 ns | 27 ns | 2.2 ns | 8 ns | 4.4 µs |
+| 100,000 | 20 | 13 ns | 49 ns | 28 ns | 2.1 ns | 8 ns | 4.5 µs |
+| 1,000,000 | 2 | 31 ns | 176 ns | 72 ns | 3.4 ns | 16 ns | 4.2 µs |
+| 1,000,000 | 10 | 17 ns | 120 ns | 163 ns | 3.5 ns | 21 ns | 4.4 µs |
+| 1,000,000 | 20 | 17 ns | 124 ns | 210 ns | 3.4 ns | 20 ns | 4.4 µs |
 
 A send is a `poll` of one key that has more to send, without making a message. Its time varies with memory more than with
-buckets. The wheel takes longer, because it moves keys between its levels.
+buckets. The wheel takes longer, because it moves keys between its levels. DRR goes past keys that are in debt, so its time
+depends on the weights and on `rounds`; with 1 round it goes past few.
 
 The same with a message, of a quarter of the largest size up to all of it, for 10,000 keys:
 
 | Largest | `Scheduler`, written once into the output | `LatestMessages`, copied in and out | `AllMessages`, copied in and out |
 |---|---|---|---|
-| 64 bytes | 14 ns | 46 ns | 53 ns |
-| 1,100 bytes | 20 ns | 66 ns | 82 ns |
+| 64 bytes | 14 ns | 46 ns | 50 ns |
+| 1,100 bytes | 20 ns | 73 ns | 73 ns |
 
 ## Build
 

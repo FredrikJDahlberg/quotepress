@@ -11,8 +11,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/Message.hpp"
-#include "org/limitless/quotepress/Scheduler.hpp"
 
 namespace org::limitless::quotepress {
 
@@ -26,9 +26,9 @@ namespace org::limitless::quotepress {
  * A message is copied into its place. If the messages are in a log already, it is better to keep their positions, and
  * use a scheduler alone.
  *
- * @tparam AnyScheduler Scheduler or WheelScheduler
+ * @tparam AnyScheduler DrrScheduler, WheelScheduler or Scheduler
  */
-template<typename AnyScheduler = Scheduler>
+template<typename AnyScheduler = DrrScheduler>
 class AllMessages
 {
   public:
@@ -191,6 +191,12 @@ class AllMessages
     void rebalance()
     {
         m_scheduler.rebalance();
+    }
+
+    /** Lets the counts so far weigh less: see Popularity::fade(). */
+    void fade(const double factor)
+    {
+        m_scheduler.fade(factor);
     }
 
     [[nodiscard]] const Popularity& popularity() const noexcept

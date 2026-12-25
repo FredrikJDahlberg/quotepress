@@ -11,6 +11,8 @@
 #include <string_view>
 #include <vector>
 
+#include "org/limitless/quotepress/DrrScheduler.hpp"
+#include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace org::limitless::quotepress {
@@ -30,7 +32,7 @@ template<typename AnyScheduler>
 class EveryMessage : public testing::Test
 {};
 
-using Schedulers = testing::Types<Scheduler, WheelScheduler>;
+using Schedulers = testing::Types<Scheduler, WheelScheduler, DrrScheduler>;
 TYPED_TEST_SUITE(EveryMessage, Schedulers);
 
 TYPED_TEST(EveryMessage, IsSentInOrder)

@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
@@ -20,7 +21,7 @@ template<typename AnyScheduler>
 class Polled : public testing::Test
 {};
 
-using Schedulers = testing::Types<Scheduler, WheelScheduler>;
+using Schedulers = testing::Types<Scheduler, WheelScheduler, DrrScheduler>;
 TYPED_TEST_SUITE(Polled, Schedulers);
 
 TYPED_TEST(Polled, SendsNoMoreThanAsked)
@@ -291,6 +292,32 @@ TYPED_TEST(Polled, FillRefusesASizeAboveWhatWasLeft)
     EXPECT_TRUE(scheduler.isWaiting(0));
     EXPECT_EQ(scheduler.fill({}, [](Key, std::span<std::byte>) -> std::size_t { throw std::logic_error("no room"); }),
               0u);
+}
+
+// Both keep their messages, and the one that was popular before is treated like the other again.
+TYPED_TEST(Polled, FadingEvensOutTheShares)
+{
+    TypeParam scheduler(2, { .limits = { 10 }, .reserve = 0.01 });
+    scheduler.count(0, 100.0);
+    scheduler.rebalance();
+    scheduler.schedule(0);
+    scheduler.schedule(1);
+    const auto shareOfTheFirst = [&] {
+        int ofTheFirst = 0;
+        scheduler.poll(10'000, [&](const Key key) {
+            ofTheFirst += key == 0 ? 1 : 0;
+            scheduler.schedule(key);
+            return 1;
+        });
+        return ofTheFirst / 10'000.0;
+    };
+    EXPECT_GT(shareOfTheFirst(), 0.9);
+    for (int i = 0; i < 20; ++i)
+    {
+        scheduler.fade(0.5);
+    }
+    EXPECT_EQ(scheduler.waiting(), 2u);
+    EXPECT_NEAR(shareOfTheFirst(), 0.5, 0.02);
 }
 
 } // namespace

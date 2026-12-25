@@ -167,6 +167,25 @@ class Popularity
         assignShares();
     }
 
+    /**
+     * Lets all counts so far weigh less than those to come, and rebalances. Keys that are not counted any more then
+     * lose their rank little by little. For when counts are few, so that historyPerKey is seldom reached: call it at
+     * regular times, but not while nothing can be counted, or all is forgotten. Too often does harm: a key that is
+     * to keep its rank should be counted ten times or more for each halving.
+     *
+     * @param factor what is left of the counts, such as 0.5
+     * @throws std::invalid_argument if it is not from 0.001 to 1
+     */
+    void fade(const double factor)
+    {
+        if (!(factor >= 0.001 && factor <= 1.0))
+        {
+            throw std::invalid_argument("the factor must be from 0.001 to 1");
+        }
+        m_unit /= factor; // rather than go through all counts
+        rebalance();
+    }
+
     [[nodiscard]] std::size_t keyCount() const noexcept
     {
         return m_counts.size();
@@ -259,7 +278,7 @@ class Popularity
         return range + 1 < RANGES && startOf(range + 1) - limit < limit - startOf(range) ? range + 1 : range;
     }
 
-    /** Needed so rarely, after 64 halvings, that going through all keys does not matter. */
+    /** Needed so rarely, after about 64 halvings, that going through all keys does not matter. */
     void rescale()
     {
         m_ranges.fill({});
@@ -348,7 +367,7 @@ class Popularity
     std::array<std::uint8_t, RANGES> m_bucketOfRange{};
     std::array<std::size_t, MAX_BUCKETS> m_firstRange{}; // of each bucket but 0
     std::array<Bucket, MAX_BUCKETS> m_buckets{};
-    double m_unit = 1.0; // what a count of 1 adds now; a power of 2
+    double m_unit = 1.0; // what a count of 1 adds now
     double m_total = 0.0;
     double m_totalThen = 0.0; // at the last rebalance
 };

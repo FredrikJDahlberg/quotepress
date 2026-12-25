@@ -209,5 +209,88 @@ TEST(Popularity, RejectsBadSettings)
     EXPECT_THROW(make(1, { .exponent = std::numeric_limits<double>::quiet_NaN() }), std::invalid_argument);
 }
 
+// A key that is not counted any more goes down one bucket after another, while one that still is stays.
+TEST(Popularity, FadingTakesDownWhatIsNotCountedAnyMore)
+{
+    Popularity popularity(3, { .limits = { 10, 100 } });
+    popularity.count(0, 200.0);
+    popularity.count(1, 200.0);
+    popularity.rebalance();
+    EXPECT_EQ(popularity.bucketOf(0), 2u);
+    for (int i = 0; i < 2; ++i)
+    {
+        popularity.fade(0.5);
+        popularity.count(1, 100.0);
+    }
+    EXPECT_EQ(popularity.bucketOf(0), 1u); // 50
+    EXPECT_EQ(popularity.bucketOf(1), 2u); // 200
+    for (int i = 0; i < 3; ++i)
+    {
+        popularity.fade(0.5);
+        popularity.count(1, 100.0);
+    }
+    EXPECT_EQ(popularity.bucketOf(0), 0u); // 6
+    EXPECT_EQ(popularity.bucketOf(1), 2u);
+    EXPECT_GT(popularity.shareOf(0), popularity.leastShare()); // but it is never left out
+}
+
+// Also when the counts are rescaled, which happens a few times here.
+TEST(Popularity, FadingIsTheSameAsCountingLess)
+{
+    constexpr Key KEYS = 50;
+    const Settings settings{ .limits = { 1, 10, 100 }, .historyPerKey = 1e12 };
+    Popularity faded(KEYS, settings);
+    std::vector<double> counts(KEYS, 0.0);
+    for (int round = 0; round < 300; ++round)
+    {
+        for (Key key = 0; key < KEYS; ++key)
+        {
+            const double amount = (round * 7 + key) % 13 == 0 ? 3.0 * key : 0.0;
+            faded.count(key, amount);
+            counts[key] += amount;
+        }
+        faded.fade(0.6);
+        for (double& count : counts)
+        {
+            count *= 0.6;
+        }
+    }
+    Popularity counted(KEYS, settings);
+    for (Key key = 0; key < KEYS; ++key)
+    {
+        counted.count(key, counts[key]);
+    }
+    counted.rebalance();
+    // The limits are rounded to a range of counts, so the few keys next to one may be on either side of it.
+    int different = 0;
+    for (Key key = 0; key < KEYS; ++key)
+    {
+        different += faded.bucketOf(key) != counted.bucketOf(key) ? 1 : 0;
+    }
+    EXPECT_LE(different, 3);
+}
+
+TEST(Popularity, FadesToNothingWithoutHarm)
+{
+    Popularity popularity(4, {});
+    popularity.count(0, 1e6);
+    for (int i = 0; i < 5'000; ++i)
+    {
+        popularity.fade(0.5);
+    }
+    popularity.count(1);
+    popularity.rebalance();
+    EXPECT_GT(popularity.bucketOf(1), popularity.bucketOf(0));
+    double sum = 0.0;
+    for (std::uint32_t bucket = 0; bucket < popularity.bucketCount(); ++bucket)
+    {
+        sum += popularity.keysIn(bucket) != 0 ? popularity.shareOf(bucket) : 0.0;
+    }
+    EXPECT_NEAR(sum, 1.0, 1e-9);
+    EXPECT_THROW(popularity.fade(0.0), std::invalid_argument);
+    EXPECT_THROW(popularity.fade(1.1), std::invalid_argument);
+    EXPECT_THROW(popularity.fade(std::nan("")), std::invalid_argument);
+}
+
 } // namespace
 } // namespace org::limitless::quotepress

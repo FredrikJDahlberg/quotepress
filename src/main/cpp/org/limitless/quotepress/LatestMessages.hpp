@@ -158,6 +158,12 @@ class LatestMessages
         m_scheduler.rebalance();
     }
 
+    /** Lets the counts so far weigh less: see Popularity::fade(). */
+    void fade(const double factor)
+    {
+        m_scheduler.fade(factor);
+    }
+
     [[nodiscard]] const Popularity& popularity() const noexcept
     {
         return m_scheduler.popularity();
