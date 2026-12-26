@@ -59,8 +59,7 @@ class DrrScheduler : public Polling<DrrScheduler>
         auto& slot = m_slots[key];
         if (slot.isWaiting)
         {
-            onScheduledAgain(key);
-            return false;
+            return onScheduledAgain(key);
         }
         slot.isWaiting = true;
         ++m_waiting;
@@ -86,6 +85,10 @@ class DrrScheduler : public Polling<DrrScheduler>
         if (!isWaiting(key))
         {
             return false;
+        }
+        if (onUnscheduled(key))
+        {
+            return true;
         }
         leave(key);
         m_turn = key == m_turn ? NONE : m_turn;
@@ -130,13 +133,13 @@ class DrrScheduler : public Polling<DrrScheduler>
 
     [[nodiscard]] bool isWaiting(const Key key) const
     {
-        return m_slots[key].isWaiting;
+        return m_slots[key].isWaiting && !isLeaving(key);
     }
 
     /** How many keys wait. */
     [[nodiscard]] std::size_t waiting() const noexcept
     {
-        return m_waiting;
+        return m_waiting - leaving();
     }
 
     /** Counts whatever makes a key popular. If that takes it to a higher bucket, its next quantum is larger. */

@@ -55,11 +55,7 @@ class TwoClassScheduler : public Polling<TwoClassScheduler<Weighted>>
     bool schedule(const Key key)
     {
         const bool isNew = isWeighted(key) ? m_weighted.schedule(key) : m_even.schedule(key - m_first);
-        if (!isNew)
-        {
-            this->onScheduledAgain(key);
-        }
-        return isNew;
+        return isNew || this->onScheduledAgain(key);
     }
 
     /**
@@ -70,6 +66,14 @@ class TwoClassScheduler : public Polling<TwoClassScheduler<Weighted>>
      */
     bool unschedule(const Key key)
     {
+        if (!isWaiting(key))
+        {
+            return false;
+        }
+        if (this->onUnscheduled(key))
+        {
+            return true;
+        }
         return isWeighted(key) ? m_weighted.unschedule(key) : m_even.unschedule(key - m_first);
     }
 
@@ -123,13 +127,13 @@ class TwoClassScheduler : public Polling<TwoClassScheduler<Weighted>>
 
     [[nodiscard]] bool isWaiting(const Key key) const
     {
-        return isWeighted(key) ? m_weighted.isWaiting(key) : m_even.isWaiting(key - m_first);
+        return (isWeighted(key) ? m_weighted.isWaiting(key) : m_even.isWaiting(key - m_first)) && !this->isLeaving(key);
     }
 
     /** How many keys wait. */
     [[nodiscard]] std::size_t waiting() const noexcept
     {
-        return m_weighted.waiting() + m_even.waiting();
+        return m_weighted.waiting() + m_even.waiting() - this->leaving();
     }
 
     /** Makes a weighted key more popular. One of the others, if it waits, goes before those that were not counted. */

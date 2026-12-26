@@ -45,10 +45,9 @@ class Scheduler : public Polling<Scheduler>
      */
     bool schedule(const Key key)
     {
-        if (isWaiting(key))
+        if (m_slots[key].bucket != NO_BUCKET)
         {
-            onScheduledAgain(key);
-            return false;
+            return onScheduledAgain(key);
         }
         append(key);
         ++m_waiting;
@@ -66,6 +65,10 @@ class Scheduler : public Polling<Scheduler>
         if (!isWaiting(key))
         {
             return false;
+        }
+        if (onUnscheduled(key))
+        {
+            return true;
         }
         leave(key);
         return true;
@@ -99,13 +102,13 @@ class Scheduler : public Polling<Scheduler>
 
     [[nodiscard]] bool isWaiting(const Key key) const
     {
-        return m_slots[key].bucket != NO_BUCKET;
+        return m_slots[key].bucket != NO_BUCKET && !isLeaving(key);
     }
 
     /** How many keys wait. */
     [[nodiscard]] std::size_t waiting() const noexcept
     {
-        return m_waiting;
+        return m_waiting - leaving();
     }
 
     /**

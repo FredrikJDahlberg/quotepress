@@ -14,10 +14,13 @@ namespace org::limitless::quotepress {
  * write it where it is to be sent from. Common to the schedulers, which have front(), pop(), schedule(), unschedule()
  * and isWaiting().
  *
- * A callback may schedule and count any keys. If it schedules the key that it is called for, because there is more to
- * send, the key goes last in its line, or with DrrScheduler stays first until its quantum is spent. If it finds that
- * the key has nothing to send after all, it calls unschedule(key) and returns 0: the next key is then called at once,
- * and nothing is charged. It must not call poll(), fill(), front() or pop().
+ * A callback may schedule, unschedule and count any keys. If it schedules the key that it is called for, because there
+ * is more to send, the key goes last in its line, or with DrrScheduler stays first until its quantum is spent. If it
+ * finds that the key has nothing to send after all, it calls unschedule(key) and returns 0: the next key is then called
+ * at once, and nothing is charged. If it does both, the last counts. It must not call poll(), fill(), front() or pop().
+ *
+ * The key that a callback is called for keeps its place until the callback is done, so that it can be charged. What the
+ * callback does with it is only noted, but isWaiting() and waiting() tell what will be.
  */
 template<typename AnyScheduler>
 class Polling
@@ -79,10 +82,46 @@ class Polling
     }
 
   protected:
-    /** To be called when a key is scheduled that waits already. */
-    void onScheduledAgain(const Key key) noexcept
+    /**
+     * To be called when a key is scheduled that has a place already.
+     *
+     * @return whether the callback had unscheduled it
+     */
+    bool onScheduledAgain(const Key key) noexcept
     {
-        m_hasMore = m_hasMore || key == m_sending;
+        const bool wasLeaving = isLeaving(key);
+        if (key == m_sending)
+        {
+            m_next = Next::SENDS_MORE;
+        }
+        return wasLeaving;
+    }
+
+    /**
+     * To be called when a key is unscheduled that waits.
+     *
+     * @return whether it keeps its place for now, because the callback is called for it
+     */
+    bool onUnscheduled(const Key key) noexcept
+    {
+        if (key != m_sending)
+        {
+            return false;
+        }
+        m_next = Next::LEAVES;
+        return true;
+    }
+
+    /** Whether a key that has a place no longer waits, because the callback has unscheduled it. */
+    [[nodiscard]] bool isLeaving(const Key key) const noexcept
+    {
+        return key == m_sending && m_next == Next::LEAVES;
+    }
+
+    /** How many keys have a place but no longer wait: 0 or 1. */
+    [[nodiscard]] std::size_t leaving() const noexcept
+    {
+        return m_sending != NONE && m_next == Next::LEAVES ? 1 : 0;
     }
 
   private:
@@ -95,15 +134,40 @@ class Polling
         CANNOT_SEND,     // or none waits
     };
 
-    /** Also when the callback throws. */
+    /** What the callback wants for the key that it is called for. */
+    enum class Next
+    {
+        UNCHANGED, // it leaves once it has sent
+        SENDS_MORE,
+        LEAVES,
+    };
+
+    /** While the callback is called. Also when it throws. */
     struct Sending
     {
-        Key& key;
+        AnyScheduler& scheduler;
+        Polling& polling;
+        Key key;
+        bool isSent = false;
+
+        Sending(AnyScheduler& of, const Key sending) : scheduler(of), polling(of), key(sending)
+        {
+            polling.m_sending = key;
+            polling.m_next = Next::UNCHANGED;
+        }
 
         ~Sending()
         {
-            key = NONE;
+            const bool isLeaving = polling.isLeaving(key);
+            polling.m_sending = NONE;
+            if (isLeaving && !isSent)
+            {
+                scheduler.unschedule(key);
+            }
         }
+
+        Sending(const Sending&) = delete;
+        Sending& operator=(const Sending&) = delete;
     };
 
     template<typename Send>
@@ -117,20 +181,16 @@ class Polling
         }
         double cost = 0.0;
         {
-            const Sending sending{ m_sending = *key };
-            m_hasMore = false;
+            Sending sending(scheduler, *key);
             cost = static_cast<double>(send(*key));
-        }
-        if (!scheduler.isWaiting(*key))
-        {
-            return cost > 0.0 ? Result::SENT : Result::NOTHING_TO_SEND;
+            sending.isSent = cost > 0.0;
         }
         if (!(cost > 0.0))
         {
-            return Result::CANNOT_SEND;
+            return scheduler.isWaiting(*key) ? Result::CANNOT_SEND : Result::NOTHING_TO_SEND;
         }
         scheduler.pop(cost);
-        if (m_hasMore)
+        if (m_next == Next::SENDS_MORE)
         {
             scheduler.schedule(*key);
         }
@@ -138,7 +198,7 @@ class Polling
     }
 
     Key m_sending = NONE;
-    bool m_hasMore = false;
+    Next m_next = Next::UNCHANGED;
 };
 
 } // namespace org::limitless::quotepress

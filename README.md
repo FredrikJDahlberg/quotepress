@@ -77,12 +77,13 @@ What happens to messages while their key waits is for the application to choose,
 **Nothing is conflated unless you choose it.** Do not use `LatestMessages` for messages that carry only changes, unless you
 merge them with `write()`: without one of them, the receiver's data would be wrong.
 
-With a scheduler alone, a callback may `schedule` and `count` any keys.
+With a scheduler alone, a callback may `schedule`, `unschedule` and `count` any keys.
 
 - A key gets one turn for however many times it was scheduled while it waited. If it has more to send, `schedule` it in
   the callback: it then goes last in its line.
 - If it has nothing to send after all, as when a change was undone, call `unschedule` and return 0. The next key follows at
   once.
+- If the callback both schedules and unschedules its key, the last counts. A key that has sent is charged in any case.
 - A message must fit an empty packet, or its key holds up the others. If there is more to send than that, send what fits
   and `schedule` it again.
 
@@ -398,14 +399,14 @@ These are synthetic flows, not recorded ones. Try it on your own before relying 
 | Keys | Buckets | Send, `Scheduler` | Send, `WheelScheduler` | Send, `DrrScheduler` | Schedule a key that waits | Count | Rebalance |
 |---|---|---|---|---|---|---|---|
 | 1,000 | 2 | 11 ns | 38 ns | 62 ns | 2.1 ns | 8 ns | 4.1 µs |
-| 1,000 | 10 | 13 ns | 38 ns | 17 ns | 2.1 ns | 8 ns | 4.4 µs |
-| 1,000 | 20 | 13 ns | 39 ns | 17 ns | 2.1 ns | 8 ns | 4.4 µs |
+| 1,000 | 10 | 17 ns | 38 ns | 17 ns | 2.1 ns | 8 ns | 4.4 µs |
+| 1,000 | 20 | 17 ns | 39 ns | 17 ns | 2.1 ns | 8 ns | 4.4 µs |
 | 10,000 | 2 | 10 ns | 45 ns | 100 ns | 2.1 ns | 6 ns | 4.2 µs |
-| 10,000 | 10 | 14 ns | 43 ns | 25 ns | 2.1 ns | 8 ns | 4.3 µs |
-| 10,000 | 20 | 14 ns | 43 ns | 24 ns | 2.1 ns | 8 ns | 4.4 µs |
+| 10,000 | 10 | 17 ns | 43 ns | 25 ns | 2.1 ns | 8 ns | 4.3 µs |
+| 10,000 | 20 | 17 ns | 43 ns | 24 ns | 2.1 ns | 8 ns | 4.4 µs |
 | 100,000 | 2 | 10 ns | 52 ns | 114 ns | 2.1 ns | 5 ns | 4.5 µs |
-| 100,000 | 10 | 14 ns | 59 ns | 27 ns | 2.2 ns | 8 ns | 4.4 µs |
-| 100,000 | 20 | 13 ns | 49 ns | 28 ns | 2.1 ns | 8 ns | 4.5 µs |
+| 100,000 | 10 | 16 ns | 59 ns | 27 ns | 2.2 ns | 8 ns | 4.4 µs |
+| 100,000 | 20 | 16 ns | 49 ns | 28 ns | 2.1 ns | 8 ns | 4.5 µs |
 | 1,000,000 | 2 | 31 ns | 176 ns | 72 ns | 3.4 ns | 16 ns | 4.2 µs |
 | 1,000,000 | 10 | 17 ns | 120 ns | 163 ns | 3.5 ns | 21 ns | 4.4 µs |
 | 1,000,000 | 20 | 17 ns | 124 ns | 210 ns | 3.4 ns | 20 ns | 4.4 µs |

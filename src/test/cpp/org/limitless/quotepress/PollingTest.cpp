@@ -5,13 +5,17 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <optional>
 #include <random>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 #include "org/limitless/quotepress/DrrScheduler.hpp"
+#include "org/limitless/quotepress/RoundRobin.hpp"
 #include "org/limitless/quotepress/Scheduler.hpp"
+#include "org/limitless/quotepress/TwoClassScheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace org::limitless::quotepress {
@@ -318,6 +322,169 @@ TYPED_TEST(Polled, FadingEvensOutTheShares)
     }
     EXPECT_EQ(scheduler.waiting(), 2u);
     EXPECT_NEAR(shareOfTheFirst(), 0.5, 0.02);
+}
+
+/** What a callback may do with the key that it is called for, in all schedulers. */
+template<typename AnyScheduler>
+class Callback : public testing::Test
+{
+  protected:
+    static constexpr Key KEYS = 20;
+
+    static AnyScheduler make()
+    {
+        if constexpr (std::is_same_v<AnyScheduler, TwoClassScheduler<>>)
+        {
+            return AnyScheduler(KEYS / 2, KEYS / 2, 0.6);
+        }
+        else
+        {
+            return AnyScheduler(KEYS);
+        }
+    }
+
+    /**
+     * Runs two that differ only in what the callbacks do before they return, and expects the same keys from both.
+     *
+     * @param hasMore whether the keys wait again after they have sent
+     */
+    template<typename One, typename Other>
+    static void expectTheSame(const bool hasMore, One&& one, Other&& other)
+    {
+        AnyScheduler first = make();
+        AnyScheduler second = make();
+        std::mt19937 random(5);
+        for (int i = 0; i < 20'000; ++i)
+        {
+            for (int offered = 0; offered < 3; ++offered) // more than are sent, so that keys compete
+            {
+                const Key key = random() % KEYS;
+                ASSERT_EQ(first.schedule(key), second.schedule(key)) << i;
+            }
+            const Key popular = random() % (1 + random() % KEYS);
+            first.count(popular);
+            second.count(popular);
+            const int cost = 1 + static_cast<int>(random() % 9);
+            std::optional<Key> sentByFirst;
+            std::optional<Key> sentBySecond;
+            ASSERT_EQ(first.poll(1,
+                                 [&](const Key sending) {
+                                     sentByFirst = sending;
+                                     one(first, sending);
+                                     return cost;
+                                 }),
+                      1u);
+            ASSERT_EQ(second.poll(1,
+                                  [&](const Key sending) {
+                                      sentBySecond = sending;
+                                      other(second, sending);
+                                      return cost;
+                                  }),
+                      1u);
+            ASSERT_EQ(sentByFirst, sentBySecond) << i;
+            ASSERT_EQ(first.isWaiting(*sentByFirst), hasMore);
+            ASSERT_EQ(second.isWaiting(*sentByFirst), hasMore);
+            ASSERT_EQ(first.waiting(), second.waiting());
+        }
+    }
+};
+
+using AllSchedulers = testing::Types<Scheduler, WheelScheduler, DrrScheduler, RoundRobin, TwoClassScheduler<>>;
+TYPED_TEST_SUITE(Callback, AllSchedulers);
+
+TYPED_TEST(Callback, WhatIsScheduledAfterUnschedulingIsKept)
+{
+    this->expectTheSame(
+        true, [](auto& scheduler, const Key key) { scheduler.schedule(key); },
+        [](auto& scheduler, const Key key) {
+            EXPECT_TRUE(scheduler.unschedule(key));
+            EXPECT_TRUE(scheduler.schedule(key));
+        });
+}
+
+TYPED_TEST(Callback, AKeyThatSentPaysAlsoIfItIsUnscheduled)
+{
+    this->expectTheSame(
+        false, [](auto&, Key) {},
+        [](auto& scheduler, const Key key) {
+            EXPECT_FALSE(scheduler.schedule(key));
+            EXPECT_TRUE(scheduler.unschedule(key));
+        });
+}
+
+TYPED_TEST(Callback, AKeyThatCannotSendKeepsItsPlaceIfItIsScheduledAfterUnscheduling)
+{
+    auto scheduler = this->make();
+    for (Key key = 0; key < this->KEYS; ++key)
+    {
+        scheduler.schedule(key);
+    }
+    const auto first = scheduler.front();
+    EXPECT_EQ(scheduler.poll(1,
+                             [&](const Key key) {
+                                 scheduler.unschedule(key);
+                                 scheduler.schedule(key);
+                                 return 0;
+                             }),
+              0u);
+    EXPECT_EQ(scheduler.front(), first);
+    EXPECT_EQ(scheduler.waiting(), this->KEYS);
+}
+
+TYPED_TEST(Callback, AnUnscheduledKeyHasLeftIfTheCallbackThrows)
+{
+    auto scheduler = this->make();
+    scheduler.schedule(3);
+    scheduler.schedule(4);
+    const Key first = *scheduler.front();
+    EXPECT_THROW(scheduler.poll(1,
+                                [&](const Key key) -> int {
+                                    scheduler.unschedule(key);
+                                    throw std::runtime_error("no connection");
+                                }),
+                 std::runtime_error);
+    EXPECT_FALSE(scheduler.isWaiting(first));
+    EXPECT_EQ(scheduler.waiting(), 1u);
+    EXPECT_TRUE(scheduler.schedule(first));
+}
+
+// Against a set, with callbacks that schedule and unschedule any keys in any order.
+TYPED_TEST(Callback, MayScheduleAndUnscheduleInAnyOrder)
+{
+    std::mt19937 random(6);
+    auto scheduler = this->make();
+    std::vector<bool> waiting(this->KEYS, false); // for the key that sends: whether it has more
+    const auto change = [&](const Key key, const bool isWaiting) {
+        ASSERT_EQ(scheduler.isWaiting(key), waiting[key]);
+        ASSERT_EQ(isWaiting ? scheduler.schedule(key) : scheduler.unschedule(key), waiting[key] != isWaiting);
+        waiting[key] = isWaiting;
+        ASSERT_EQ(scheduler.isWaiting(key), isWaiting);
+        ASSERT_EQ(scheduler.waiting(), static_cast<std::size_t>(std::ranges::count(waiting, true)));
+    };
+    for (int i = 0; i < 50'000; ++i)
+    {
+        change(random() % this->KEYS, true);
+        change(random() % this->KEYS, false);
+        scheduler.poll(random() % 4, [&](const Key key) {
+            EXPECT_TRUE(waiting[key]);
+            bool isChanged = false;
+            for (auto changes = random() % 4; changes != 0; --changes)
+            {
+                const Key other = random() % 2 == 0 ? key : random() % this->KEYS;
+                change(other, random() % 2 == 0);
+                scheduler.count(random() % this->KEYS);
+                isChanged = isChanged || other == key;
+            }
+            const int cost = static_cast<int>(random() % 3);
+            waiting[key] = waiting[key] && (isChanged || cost == 0);
+            return cost;
+        });
+        ASSERT_FALSE(this->HasFatalFailure()) << i;
+        for (Key key = 0; key < this->KEYS; ++key)
+        {
+            ASSERT_EQ(scheduler.isWaiting(key), waiting[key]) << i;
+        }
+    }
 }
 
 } // namespace

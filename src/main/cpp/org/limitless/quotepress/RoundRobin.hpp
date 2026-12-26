@@ -37,10 +37,9 @@ class RoundRobin : public Polling<RoundRobin>
      */
     bool schedule(const Key key)
     {
-        if (isWaiting(key))
+        if (m_slots[key].line != Line::NONE)
         {
-            onScheduledAgain(key);
-            return false;
+            return onScheduledAgain(key);
         }
         append(key, Line::USUAL);
         ++m_waiting;
@@ -58,6 +57,10 @@ class RoundRobin : public Polling<RoundRobin>
         if (!isWaiting(key))
         {
             return false;
+        }
+        if (onUnscheduled(key))
+        {
+            return true;
         }
         leave(key);
         return true;
@@ -86,13 +89,13 @@ class RoundRobin : public Polling<RoundRobin>
 
     [[nodiscard]] bool isWaiting(const Key key) const
     {
-        return m_slots[key].line != Line::NONE;
+        return m_slots[key].line != Line::NONE && !isLeaving(key);
     }
 
     /** How many keys wait. */
     [[nodiscard]] std::size_t waiting() const noexcept
     {
-        return m_waiting;
+        return m_waiting - leaving();
     }
 
     /**

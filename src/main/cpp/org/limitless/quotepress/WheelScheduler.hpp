@@ -53,8 +53,7 @@ class WheelScheduler : public Polling<WheelScheduler>
         auto& slot = m_slots[key];
         if (slot.isWaiting)
         {
-            onScheduledAgain(key);
-            return false;
+            return onScheduledAgain(key);
         }
         slot.isWaiting = true;
         const std::uint64_t now = m_wheel.now();
@@ -78,6 +77,10 @@ class WheelScheduler : public Polling<WheelScheduler>
         if (!isWaiting(key))
         {
             return false;
+        }
+        if (onUnscheduled(key))
+        {
+            return true;
         }
         m_wheel.remove(key);
         m_slots[key].isWaiting = false;
@@ -124,13 +127,13 @@ class WheelScheduler : public Polling<WheelScheduler>
 
     [[nodiscard]] bool isWaiting(const Key key) const
     {
-        return m_slots[key].isWaiting;
+        return m_slots[key].isWaiting && !isLeaving(key);
     }
 
     /** How many keys wait. */
     [[nodiscard]] std::size_t waiting() const noexcept
     {
-        return m_waiting;
+        return m_waiting - leaving();
     }
 
     /** Counts whatever makes a key popular. If that takes it to a higher bucket, its turn comes sooner. */

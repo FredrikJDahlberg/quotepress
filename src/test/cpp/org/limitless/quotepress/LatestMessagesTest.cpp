@@ -197,6 +197,27 @@ TEST(LatestMessages, PollSendsWhatComesMeanwhile)
                 sent == (std::vector<std::string>{ "0a", "1b", "1newer" }));
 }
 
+// As when a book is emptied and quoted again while its message is sent.
+TEST(LatestMessages, KeepsWhatComesAfterAnEmptyMessageWhileSending)
+{
+    LatestMessages messages(2, 10);
+    messages.offer(0, bytesOf("old"));
+    EXPECT_EQ(messages.poll(1,
+                            [&](const Message& message) {
+                                EXPECT_TRUE(messages.offer(0, {}));
+                                messages.write(0, [](const std::span<std::byte> place, const std::size_t size) {
+                                    EXPECT_EQ(size, 0u);
+                                    std::ranges::copy(bytesOf("new"), place.begin());
+                                    return std::size_t{ 3 };
+                                });
+                                return message.bytes.size();
+                            }),
+              1u);
+    ASSERT_TRUE(messages.front());
+    EXPECT_EQ(textOf(messages.front()->bytes), "new");
+    EXPECT_EQ(messages.replaced(), 0u);
+}
+
 TEST(LatestMessages, CountsWhatWasNeverSent)
 {
     LatestMessages messages(2, 10);
