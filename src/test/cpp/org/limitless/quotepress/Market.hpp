@@ -143,6 +143,7 @@ inline Market measured(const std::string& path)
 struct Percentiles // NaN of nothing
 {
     double p50 = 0.0;
+    double p90 = 0.0;
     double p99 = 0.0;
     double p999 = 0.0;
 };
@@ -153,11 +154,11 @@ inline Percentiles percentilesOf(std::vector<double> values)
     if (values.empty())
     {
         constexpr double NONE = std::numeric_limits<double>::quiet_NaN();
-        return { NONE, NONE, NONE };
+        return { NONE, NONE, NONE, NONE };
     }
     std::ranges::sort(values);
     const auto at = [&](const std::size_t perMille) { return values[(values.size() * perMille + 999) / 1'000 - 1]; };
-    return { at(500), at(990), at(999) };
+    return { at(500), at(900), at(990), at(999) };
 }
 
 /** The seeds of the runs whose values are put together: a number, or a range such as 1-8. */

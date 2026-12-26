@@ -179,52 +179,48 @@ the popular flows' messages, and the p99 of the others':
 ## Warrants: many changes and few trades
 
 `quotepress_warrant_simulation [seed]` has 10,000 warrants on 100 underlyings. When one of those moves, all its warrants
-change at once. There is one trade for each 1,000 sends, most of them in 20 warrants, and those are replaced by others
-three times. Each of them trades about every 23,500 sends.
+change at once, and only the latest price of each is kept. The most popular warrant has 100 trades a day, 7 % have one
+or more a day, and half have none at all. These are rounded assumptions, for a market where warrants are quoted all the
+time and seldom trade.
 
-The p99 / p99.9 of the latency, in sends, of the warrants that trade now: for how long a newer price has been waiting.
-They are of all that was measured with seeds 1 to 8, for which the argument is `1-8`. The p50 is not shown, as it is
-mostly 0. With round robin it is 13 at a load of 2, and 1,622 at a load of 4.
-
-| | Counts halved every | All kept, load 0.9 | Latest, load 0.9 | Latest, load 2 | Latest, load 4 |
-|---|---|---|---|---|---|
-| Round robin | | 2,984 / 7,252 | 318 / 591 | 2,394 / 2,865 | 5,144 / 5,670 |
-| `WheelScheduler` | never | 118 / 2,860 | 22 / 254 | 1,365 / 2,992 | 4,373 / 6,714 |
-| | 400,000 | 125 / 2,817 | 27 / 260 | 1,344 / 2,864 | 4,280 / 6,486 |
-| | 100,000 | 188 / 2,785 | 45 / 260 | 1,309 / 2,748 | 4,184 / 6,236 |
-| | 25,000 | 915 / 3,985 | 158 / 435 | 1,958 / 2,843 | 4,809 / 6,222 |
-| `DrrScheduler` | never | 437 / 2,617 | 246 / 663 | 1,608 / 2,340 | 3,908 / 5,214 |
-| | 400,000 | 469 / 2,547 | 262 / 695 | 1,574 / 2,296 | 3,879 / 5,064 |
-| | 100,000 | 570 / 2,528 | 326 / 800 | 1,796 / 2,360 | 4,160 / 5,033 |
-| | 25,000 | 1,143 / 3,801 | 446 / 1,084 | 2,053 / 2,573 | 4,696 / 5,348 |
-
-- With only the latest price kept, `WheelScheduler` gives the traded warrants a p99 that is 12 to 14 times lower than
-  round robin does at a load of 0.9, if counts are halved every 400,000 sends or never. At loads of 2 and 4 it is only
-  1.8 and 1.2 times lower, and the p99.9 is no lower.
-- **Until a warrant has traded, no scheduler can know that it will.** That is much of the p99 when overloaded, as it
-  takes 23,500 sends on average until a warrant that has become popular trades for the first time. Before that, its p99
-  with the wheel is like that of a warrant that nobody trades. After it, it is 18, 3.0 and 2.2 times lower than with
-  round robin at loads of 0.9, 2 and 4. If it is known what will trade, [give the
-  weights](../README.md#weights-that-are-given) or count for it beforehand.
-- Halving every 17 trades of a warrant that trades is no clear gain, although which warrants trade changes. Every trade
-  makes the p99 higher than never in all cases.
-
-A common alternative is to conflate with a fixed hold-back time, alike for all. Time is divided into periods. The first
-change of a warrant in a period is sent at once. Those that follow are held back, and sent as one message at its end.
-What was let through is not merged any more. The p50 / p99 of the latency of the warrants that trade now, and the p99 of
-the others', with the period that is about the best for each load, and counts halved every 400,000 sends:
+**So few trades say little about which warrant trades next.** The table has what the counts can follow instead. The p90
+/ p99 of the latency, in sends, of warrants when they trade / the p99 of any warrant, with `WheelScheduler`. They are of
+all that was measured with seeds 1 to 8, for which the argument is `1-8`. The p50 is 0, except with round robin at a
+load of 4, where it is 239, and by the underlying, where it is 2,295:
 
 | | Load 0.9 | Load 2 | Load 4 |
 |---|---|---|---|
-| Fixed hold-back, period of 800, 9,000 and 17,000 sends | 0.0 / 914 / 924 | 2,116 / 8,827 / 8,822 | 7,392 / 17,170 / 17,162 |
-| Round robin | 0.0 / 318 / 322 | 13 / 2,394 / 2,397 | 1,622 / 5,144 / 5,144 |
-| `WheelScheduler` | 0.0 / 27 / 401 | 0.0 / 1,344 / 3,252 | 0.0 / 4,280 / 6,694 |
-| `DrrScheduler` | 0.0 / 262 / 584 | 0.0 / 1,574 / 2,499 | 55 / 3,879 / 5,319 |
+| Round robin, all alike | 0 / 149 / 94 | 1,133 / 2,197 / 2,146 | 3,903 / 5,030 / 5,014 |
+| Its trades of the last hour | 0 / 118 / 94 | 845 / 2,569 / 2,605 | 3,992 / 6,151 / 6,180 |
+| Its trades of half a day | 0 / 79 / 95 | 621 / 2,655 / 2,844 | 3,604 / 6,561 / 6,769 |
+| Its trades of ten days, if it stays as popular | 0 / 0 / 126 | 33 / 1,968 / 6,310 | 1,677 / 5,936 / 15,014 |
+| The same, but 40 % of those that trade are new | 0 / 94 / 119 | 1,022 / 4,470 / 4,658 | 6,253 / 10,977 / 11,234 |
+| How much its underlying moves | 0 / 279 / 269 | 7,541 / 16,164 / 16,679 | 14,339 / 24,130 / 24,572 |
 
-- **A fixed hold-back makes the traded warrants wait as long as those that nobody trades**, and longer than round robin
-  does. The p99 of the others is 25 to 36 % higher with the wheel than with round robin.
+- **When overloaded, none of these counts makes the p99 at trades much lower than round robin does, and most make it
+  higher.** Those that were not counted wait longer for those that were, and they trade too.
+- The trades of ten days help the p90, if the same warrants stay popular. The others pay for it: when overloaded, their
+  p99 is about three times that of round robin. Where many of the warrants that trade are newly listed, there is little
+  or nothing to gain.
+- Weights by the underlying do harm. Those that move most have the most changes to send, but not most of the trades.
+- `DrrScheduler` has a lower p99 than the wheel when overloaded, but the same pattern.
+- So let warrants take turns, and keep them apart from the books that do trade: see [two
+  classes](#ordinary-books-and-quoted-ones-two-classes). Weights pay off if something is known that trades do not tell,
+  such as which warrants receivers have asked for.
+
+A common alternative is to conflate with a fixed hold-back time, alike for all. Time is divided into periods. The first
+change of a warrant in a period is sent at once. Those that follow are held back, and sent as one message at its end.
+What was let through is not merged any more. The same as above, with the period that is about the best for each load:
+
+| | Load 0.9 | Load 2 | Load 4 |
+|---|---|---|---|
+| Fixed hold-back, period of 800, 9,000 and 17,000 sends | 0 / 457 / 337 | 4,208 / 8,022 / 7,656 | 13,167 / 16,815 / 16,656 |
+| Round robin | 0 / 149 / 94 | 1,133 / 2,197 / 2,146 | 3,903 / 5,030 / 5,014 |
+
+- **With a fixed hold-back, the p99 is three to four times that of round robin**, as a change is held back even when the
+  output could take it.
 - **The period has to suit the load.** With 9,000 sends at a load of 4, more is let through than can be sent, and the
-  latencies grow for as long as that lasts. With 17,000 at a load of 2, they are twice what they need to be. The
+  latencies grow for as long as that lasts. With 17,000 at a load of 2, the p99 is twice what it needs to be. The
   schedulers have no period: with only the latest price kept, a change is merged only if it waits because the output is
   busy.
 - A hold-back limits what each flow sends without knowing what the output can take, which can be done where the two are

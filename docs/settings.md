@@ -69,10 +69,9 @@ let the counts fade at regular times, so that flows which are not counted any mo
 scheduler.fade(0.5); // what was counted so far weighs half as much from now on
 ```
 
-The time from one halving to the next should be long enough for a popular flow to be counted ten times or more. **If it
-is much shorter, fading does harm**: see the [simulation of
-warrants](simulations.md#warrants-many-changes-and-few-trades). There, fading seldom is no clear gain either. Do not let
-counts fade while nothing can be counted, such as at night.
+The time from one halving to the next should be long enough for a popular flow to be counted ten times or more. If it is
+much shorter, the ranks follow chance more than how popular the flows are. Do not let counts fade while nothing can be
+counted, such as at night.
 
 | Setting | Default | |
 |---|---|---|
