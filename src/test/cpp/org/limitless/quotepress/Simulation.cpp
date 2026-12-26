@@ -60,17 +60,18 @@ struct Outcome
 };
 
 /**
- * Updates are half from trading, so that they follow the trades, and half from quoting, which all keys have alike.
- * There is a trade for every ten sends.
+ * Unless they were measured, updates are half from trading, so that they follow the trades, and half from quoting,
+ * which all keys have alike, and there is a trade for every ten sends.
  */
 template<typename AnyScheduler>
 Outcome simulate(const Market& market, const Scenario& scenario, AnyScheduler scheduler)
 {
+    const std::size_t keyCount = market.trades.size();
     Random random(scenario.seed);
-    std::vector<double> updates(KEYS);
-    for (std::size_t key = 0; key < KEYS; ++key)
+    std::vector<double> updates = market.updates;
+    for (std::size_t key = updates.size(); key < keyCount; ++key)
     {
-        updates[key] = 0.5 * market.trades[key] + 0.5 / static_cast<double>(KEYS);
+        updates.push_back(0.5 * market.trades[key] + 0.5 / static_cast<double>(keyCount));
     }
     const Keys updateKeys(updates);
     const Keys tradeKeys(market.trades);
@@ -81,18 +82,18 @@ Outcome simulate(const Market& market, const Scenario& scenario, AnyScheduler sc
         meanSize = std::inner_product(updates.begin(), updates.end(), scenario.sizes.begin(), 0.0);
     }
 
-    std::vector<Update> latest(KEYS);
+    std::vector<Update> latest(keyCount);
     for (Key key = 0; key < scenario.history.size(); ++key)
     {
         scheduler.count(key, scenario.history[key]);
     }
     scheduler.rebalance();
 
-    constexpr double TRADE_RATE = 0.1;
+    const double tradeRate = market.tradesPerUpdate > 0.0 ? scenario.load * market.tradesPerUpdate : 0.1;
     double nextUpdate = random.interval(scenario.load);
-    double nextTrade = random.interval(TRADE_RATE);
+    double nextTrade = random.interval(tradeRate);
     double nextBurst = scenario.burstEvery > 0.0 ? scenario.burstEvery : NEVER;
-    std::vector<double> behindSince(KEYS, NEVER); // of what waits
+    std::vector<double> behindSince(keyCount, NEVER); // of what waits
     Key onItsWay = 0;
     double onItsWaySince = NEVER;
 
@@ -156,7 +157,7 @@ Outcome simulate(const Market& market, const Scenario& scenario, AnyScheduler sc
                         agesPopular.push_back(ages.back());
                     }
                 }
-                nextTrade = event + random.interval(TRADE_RATE);
+                nextTrade = event + random.interval(tradeRate);
             }
             else if (event == nextUpdate)
             {
@@ -165,7 +166,7 @@ Outcome simulate(const Market& market, const Scenario& scenario, AnyScheduler sc
             }
             else
             {
-                for (Key key = 0; key < KEYS; ++key)
+                for (Key key = 0; key < keyCount; ++key)
                 {
                     offer(key, event);
                 }
@@ -202,8 +203,8 @@ Outcome simulate(const Market& market, const Scenario& scenario, AnyScheduler sc
 Outcome simulate(const Market& market, const Scenario& scenario, const Settings& settings)
 {
     return settings.limits.empty() && settings.buckets == 1
-               ? simulate(market, scenario, FirstCome(KEYS))
-               : simulate(market, scenario, WheelScheduler(KEYS, settings));
+               ? simulate(market, scenario, FirstCome(market.trades.size()))
+               : simulate(market, scenario, WheelScheduler(market.trades.size(), settings));
 }
 
 struct Way
@@ -225,12 +226,47 @@ void header(const std::string& title, const char* const first)
                 "99 % age", "longest wait", "merged", "popular");
 }
 
+/** For a market that was measured. Only how much each key trades and changes is from there, not when. */
+void simulateMeasured(Market market, const std::uint64_t seed)
+{
+    std::printf("%zu keys, %.1f updates for each trade. Ages and waits are in sends.\n", market.trades.size(),
+                1.0 / market.tradesPerUpdate);
+    for (const std::size_t popular : { 10u, 100u })
+    {
+        market.popular = std::min(popular, market.trades.size());
+        const auto end = static_cast<std::ptrdiff_t>(market.popular);
+        header("The " + std::to_string(market.popular) + " most traded are popular", "load");
+        std::printf("They have %.1f %% of the trades and %.1f %% of the updates.\n",
+                    100.0 * std::accumulate(market.trades.begin(), market.trades.begin() + end, 0.0),
+                    100.0 * std::accumulate(market.updates.begin(), market.updates.begin() + end, 0.0));
+        for (const double load : { 0.9, 1.2, 2.0, 4.0 })
+        {
+            char text[16];
+            std::snprintf(text, sizeof text, "%.1f", load);
+            for (const auto& [name, settings] :
+                 { Way{ "plain conflation", { .buckets = 1 } }, Way{ "by count, 10", {} },
+                   Way{ "limits 10, 100", { .limits = { 10, 100 } } }, Way{ "square root, 10", { .exponent = 0.5 } } })
+            {
+                show(text, name,
+                     simulate(market,
+                              { .load = load, .duration = 1'500'000.0, .warmUp = 500'000.0, .history = {}, .seed = seed },
+                              settings));
+            }
+        }
+    }
+}
+
 } // namespace
 
-// The argument is the seed; 1 without one.
+// The arguments are the seed, 1 without one, and a file with a market that was measured: see measured().
 int main(const int argumentCount, const char* const* const arguments)
 {
     const std::uint64_t seed = argumentCount > 1 ? std::stoull(arguments[1]) : 1;
+    if (argumentCount > 2)
+    {
+        simulateMeasured(measured(arguments[2]), seed);
+        return 0;
+    }
     const std::vector<Market> markets{ concentrated("One key has 90 % of the trades", 1, 0.9),
                                        concentrated("Ten keys have 85 %", 10, 0.85),
                                        { "All keys trade alike", std::vector(KEYS, 1.0 / KEYS) } };

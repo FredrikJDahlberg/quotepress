@@ -235,9 +235,11 @@ can carry over IPv4. `AllMessages` has one room for all flows; without `perKey`,
 
 ## Results
 
-In a simulation of market data, with the same bandwidth, the traded instruments get up to 60 times more of their updates
-through than with plain conflation, and fresher ones. The others pay for it when there is more to send than the output
-can take. See [the simulations](docs/simulations.md).
+In a simulation with the same bandwidth, the traded instruments get more of their updates through than with plain
+conflation, and fresher ones. How much depends on how concentrated the trading is: up to 60 times more in a made-up
+market where ten of 2,000 instruments have 85 % of the trades, and less where trading is more spread out. The others pay
+for it when there is more to send than the output can take. See [the simulations](docs/simulations.md), which can also be
+run [with your own market](docs/simulations.md#a-market-that-was-measured).
 
 A send takes 15 to 47 ns on an Apple M1 Pro with up to 100,000 flows, without making the message. See
 [the measurements](docs/performance.md).

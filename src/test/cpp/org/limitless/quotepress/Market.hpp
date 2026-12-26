@@ -9,9 +9,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <random>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -68,6 +72,8 @@ struct Market
     std::string name;
     std::vector<double> trades; // each key's share
     std::size_t popular = 0;    // the first so many dominate
+    std::vector<double> updates = {}; // each key's share, if measured
+    double tradesPerUpdate = 0.0;     // if measured
 };
 
 /** The first keys have a given share of the trades between them, falling as 1 / rank; the others have the rest, alike.
@@ -87,6 +93,51 @@ inline Market concentrated(std::string name, const std::size_t top, const double
         trades[key] *= key < top ? share / topSum : (1.0 - share) / restSum;
     }
     return { std::move(name), std::move(trades), top };
+}
+
+/**
+ * A market that was measured: a file with the line "updates,trades", and then a line with both numbers for each key. The
+ * most traded keys come first.
+ *
+ * @throws std::runtime_error if it cannot be read
+ */
+inline Market measured(const std::string& path)
+{
+    std::ifstream file(path);
+    std::string line;
+    if (!std::getline(file, line) || line != "updates,trades")
+    {
+        throw std::runtime_error(path + " must start with the line updates,trades");
+    }
+    std::vector<std::pair<double, double>> keys; // trades and updates
+    double updates = 0.0;
+    double trades = 0.0;
+    while (std::getline(file, line))
+    {
+        std::istringstream numbers(line);
+        double ofUpdates = 0.0;
+        double ofTrades = 0.0;
+        char comma = 0;
+        if (!(numbers >> ofUpdates >> comma >> ofTrades) || comma != ',' || !(ofUpdates >= 0.0) || !(ofTrades >= 0.0))
+        {
+            throw std::runtime_error(path + " has a line that is not two numbers: " + line);
+        }
+        keys.emplace_back(ofTrades, ofUpdates);
+        updates += ofUpdates;
+        trades += ofTrades;
+    }
+    if (!(updates > 0.0) || !(trades > 0.0))
+    {
+        throw std::runtime_error(path + " has no updates or no trades");
+    }
+    std::ranges::sort(keys, std::greater{});
+    Market market{ .name = path, .trades = {}, .tradesPerUpdate = trades / updates };
+    for (const auto& [ofTrades, ofUpdates] : keys)
+    {
+        market.trades.push_back(ofTrades / trades);
+        market.updates.push_back(ofUpdates / updates);
+    }
+    return market;
 }
 
 /** The mean, or NaN of nothing. */

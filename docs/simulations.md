@@ -4,8 +4,10 @@
 
 The simulations are of market data: the flows are instruments, and trades make them popular.
 
-**With the same bandwidth, the traded instruments get up to 60 times more of their updates through, and fresher ones.**
-Here they are the ten of 2,000 that have 85 % of the trades. How many of their updates were sent, instead of merged into
+**With the same bandwidth, the traded instruments get more of their updates through, and fresher ones: up to 60 times
+more in this made-up market.** Its trading is very concentrated: the traded instruments are the ten of 2,000 that have
+85 % of the trades. Where trading is more spread out, they gain less: try it [with your own
+market](#a-market-that-was-measured). How many of their updates were sent, instead of merged into
 newer ones / their mean age at a trade, in sends, for seed 1:
 
 | | Load 1.2 | Load 2 | Load 4 | Bursts |
@@ -79,6 +81,23 @@ average update:
 
 Charging by size merges fewer of the dominant flows' updates, unless the only dominant flow has the large ones. The
 longest waits are then about twice as long. Charge by size where the shares of bandwidth themselves matter.
+
+## A market that was measured
+
+`quotepress_simulation seed file` takes how much each flow changes and trades from a file, in place of the made-up
+markets:
+
+```
+updates,trades
+1200,35
+800,2
+```
+
+There is a line for each flow, with how many updates and trades it had. It shows the 10 and the 100 most traded flows, at
+loads from 0.9 to 4, and keeps the number of updates for each trade as it was.
+
+Only how much each flow has is measured, not when. Real updates come in bursts, and many flows change at the same
+moment, which this leaves out.
 
 ## Order books: DRR or a wheel
 
