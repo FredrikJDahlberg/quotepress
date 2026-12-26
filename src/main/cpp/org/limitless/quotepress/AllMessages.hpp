@@ -20,6 +20,13 @@
 
 namespace org::limitless::quotepress {
 
+/** How many messages an AllMessages has room for. If it were a part of that, GCC 11 could not deduce the scheduler. */
+struct MessageRoom
+{
+    std::size_t messages;                                         // for all flows together
+    std::size_t perKey = std::numeric_limits<std::size_t>::max(); // no more than this for any
+};
+
 /**
  * For messages of which none may be left out. Those of a flow are sent one by one in the order they came, and between
  * flows the scheduler decides. Nothing is ever replaced or dropped: when there is no room, a message is refused, and it
@@ -37,11 +44,7 @@ template<typename AnyScheduler = DrrScheduler>
 class AllMessages
 {
   public:
-    struct Room
-    {
-        std::size_t messages;                                         // for all flows together
-        std::size_t perKey = std::numeric_limits<std::size_t>::max(); // no more than this for any
-    };
+    using Room = MessageRoom;
 
     /**
      * It asks for room.messages * largest bytes, rounded up to 64 for each message. Most systems provide them only as
@@ -52,8 +55,8 @@ class AllMessages
      * @param others what else the scheduler takes, such as the rounds of DrrScheduler
      */
     template<typename... Others>
-    AllMessages(const std::size_t keyCount, const std::size_t largest, const Room& room, const Settings& settings = {},
-                const Others&... others) :
+    AllMessages(const std::size_t keyCount, const std::size_t largest, const MessageRoom& room,
+                const Settings& settings = {}, const Others&... others) :
       m_scheduler(keyCount, settings, others...),
       m_queues(keyCount),
       m_room(room),
