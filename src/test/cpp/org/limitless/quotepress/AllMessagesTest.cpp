@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <limits>
 #include <random>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "org/limitless/quotepress/DrrScheduler.hpp"
+#include "org/limitless/quotepress/RecentLargest.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace org::limitless::quotepress {
@@ -198,21 +200,23 @@ TEST(AllMessages, RejectsWhatIsOutOfRange)
     EXPECT_THROW((void)messages.offer(0, {}), std::length_error);
 }
 
-/** Deficit round robin as in the paper, written as it is there. */
+/** Deficit round robin as in the paper, written as it is there, but for quantums that follow the largest cost of late.
+ */
 class Published
 {
   public:
-    Published(const std::size_t keyCount, const Popularity& popularity, const double rounds) :
+    Published(const std::size_t keyCount, const Popularity& popularity, const std::uint32_t rounds) :
       m_popularity(popularity),
       m_queues(keyCount),
       m_deficits(keyCount, 0.0),
-      m_rounds(rounds)
+      m_rounds(rounds),
+      m_largest(rounds)
     {}
 
     void enqueue(const Key key, const std::size_t size)
     {
-        m_largest = std::max(m_largest, size);
         m_queues[key].push_back(size);
+        seeFirstOf(key);
         if (m_queues[key].size() == 1 && key != m_turn)
         {
             m_active.push_back(key);
@@ -226,6 +230,12 @@ class Published
         {
             if (m_turn == NONE)
             {
+                if (m_leftOfRound == 0)
+                {
+                    m_largest.startRound();
+                    m_leftOfRound = m_active.size();
+                }
+                --m_leftOfRound;
                 m_turn = m_active.front();
                 m_active.pop_front();
                 m_deficits[m_turn] += quantumOf(m_turn);
@@ -244,7 +254,17 @@ class Published
     {
         auto& queue = m_queues[m_turn];
         m_deficits[m_turn] -= static_cast<double>(queue.front());
+        seeFirstOf(m_turn); // it counts from when it is sent
         queue.pop_front();
+        if (!queue.empty())
+        {
+            seeFirstOf(m_turn);
+        }
+        if (m_active.empty())
+        {
+            m_largest.startRound(); // it was alone
+            m_leftOfRound = 0;
+        }
         if (queue.empty())
         {
             m_deficits[m_turn] = 0.0;
@@ -260,6 +280,11 @@ class Published
   private:
     static constexpr Key NONE = std::numeric_limits<Key>::max();
 
+    void seeFirstOf(const Key key)
+    {
+        m_largest.see(static_cast<double>(m_queues[key].front()));
+    }
+
     [[nodiscard]] double weightOf(const std::uint32_t bucket) const
     {
         const auto keys = std::max<std::size_t>(m_popularity.keysIn(bucket), 1);
@@ -271,10 +296,10 @@ class Published
         double least = std::numeric_limits<double>::infinity();
         for (std::uint32_t bucket = 0; bucket < m_popularity.bucketCount(); ++bucket)
         {
-            least = std::min(least, weightOf(bucket));
+            least = m_popularity.keysIn(bucket) == 0 ? least : std::min(least, weightOf(bucket));
         }
         // In the same order as DrrScheduler, for the same rounding.
-        return weightOf(m_popularity.bucketOf(key)) / (least * m_rounds) * static_cast<double>(m_largest);
+        return weightOf(m_popularity.bucketOf(key)) / (least * m_rounds) * m_largest.value();
     }
 
     const Popularity& m_popularity;
@@ -282,7 +307,8 @@ class Published
     std::vector<double> m_deficits;
     std::deque<Key> m_active;
     double m_rounds;
-    std::size_t m_largest = 1;
+    RecentLargest m_largest;
+    std::size_t m_leftOfRound = 0; // flows that have not had their turn
     Key m_turn = NONE;
 };
 
@@ -349,9 +375,41 @@ TEST_P(ExactDrr, SendsInTheOrderOfThePublishedAlgorithm)
 
 INSTANTIATE_TEST_SUITE_P(Rounds, ExactDrr, testing::Values(1, 4, 16));
 
+// It was told their sizes. If it charged less, a flow could send as many as a quantum has bytes.
+TEST(AllMessages, TheExactSchedulerChargesTheSizeWhateverItIsTold)
+{
+    const std::vector<std::byte> bytes(1'000);
+    for (const bool isPolled : { false, true })
+    {
+        AllMessages<ExactDrrScheduler> messages(2, bytes.size(), { .messages = 400 }, { .weights = { 1, 1 } });
+        for (int i = 0; i < 200; ++i)
+        {
+            ASSERT_TRUE(messages.offer(0, bytes));
+            ASSERT_TRUE(messages.offer(1, bytes));
+        }
+        std::vector<int> sent(2, 0);
+        for (int i = 0; i < 400; ++i)
+        {
+            if (isPolled)
+            {
+                messages.poll(1, [&](const Message& message) { return ++sent[message.key] > 0 ? 1 : 0; });
+            }
+            else
+            {
+                ++sent[messages.front()->key];
+                messages.pop();
+            }
+            ASSERT_LE(std::abs(sent[0] - sent[1]), 2) << i;
+        }
+    }
+}
+
 TEST(AllMessages, TellsTheSchedulerWhatElseItTakes)
 {
     EXPECT_THROW(AllMessages<>(1, 10, { .messages = 1 }, {}, 0), std::invalid_argument); // no rounds
+    AllMessages<FixedDrrScheduler> fixed(2, 10, { .messages = 1 }, {}, 16, 10.0);
+    EXPECT_TRUE(fixed.offer(1, bytesOf("text")));
+    EXPECT_EQ(fixed.poll(1, [](const Message& message) { return message.bytes.size(); }), 1u);
 }
 
 } // namespace

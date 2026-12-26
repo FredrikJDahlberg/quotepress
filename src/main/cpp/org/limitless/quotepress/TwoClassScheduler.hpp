@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <vector>
@@ -10,6 +12,7 @@
 #include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/Polling.hpp"
 #include "org/limitless/quotepress/Popularity.hpp"
+#include "org/limitless/quotepress/RecentLargest.hpp"
 #include "org/limitless/quotepress/RoundRobin.hpp"
 
 namespace org::limitless::quotepress {
@@ -44,13 +47,9 @@ class TwoClassScheduler : public Polling<TwoClassScheduler<Weighted>>
       m_weighted(weightedCount, settings),
       m_even(evenCount),
       m_first(static_cast<Key>(weightedCount)),
-      m_quantums{ weightedShare, 1.0 - weightedShare }
-    {
-        if (!(weightedShare >= 0.001 && weightedShare <= 0.999))
-        {
-            throw std::invalid_argument("the share must be from 0.001 to 0.999");
-        }
-    }
+      m_quantums{ weightedShare, 1.0 - weightedShare },
+      m_largest(roundsFor(weightedShare))
+    {}
 
     /**
      * To be called when a flow has something to send. If it waits already, it keeps its place.
@@ -97,7 +96,11 @@ class TwoClassScheduler : public Polling<TwoClassScheduler<Weighted>>
             while (!(m_deficits[m_class] > 0.0))
             {
                 m_class = 1 - m_class;
-                m_deficits[m_class] += m_quantums[m_class] * m_largest;
+                if (m_class == WEIGHTED)
+                {
+                    m_largest.startRound();
+                }
+                m_deficits[m_class] += m_quantums[m_class] * m_largest.value();
             }
         }
         else
@@ -115,7 +118,7 @@ class TwoClassScheduler : public Polling<TwoClassScheduler<Weighted>>
      */
     void pop(const double cost = 1.0)
     {
-        m_largest = std::max(m_largest, cost);
+        m_largest.see(cost);
         if (m_isContested)
         {
             m_deficits[m_class] -= cost;
@@ -187,6 +190,16 @@ class TwoClassScheduler : public Polling<TwoClassScheduler<Weighted>>
     static constexpr std::size_t WEIGHTED = 0;
     static constexpr std::size_t EVEN = 1;
 
+    /** In how many turns the class with the smaller share can pay for the most costly message. */
+    [[nodiscard]] static std::uint32_t roundsFor(const double weightedShare)
+    {
+        if (!(weightedShare >= 0.001 && weightedShare <= 0.999))
+        {
+            throw std::invalid_argument("the share must be from 0.001 to 0.999");
+        }
+        return static_cast<std::uint32_t>(std::ceil(1.0 / std::min(weightedShare, 1.0 - weightedShare)));
+    }
+
     [[nodiscard]] bool isWeighted(const Key key) const noexcept
     {
         return key < m_first;
@@ -195,9 +208,9 @@ class TwoClassScheduler : public Polling<TwoClassScheduler<Weighted>>
     Weighted m_weighted;
     RoundRobin m_even;
     Key m_first;                        // of those that take turns
-    std::array<double, 2> m_quantums;   // of each class, in units of the largest cost
+    std::array<double, 2> m_quantums;   // of each class, in units of the largest cost of late
     std::array<double, 2> m_deficits{}; // the deficit counters: what a class may still send; below 0 what it owes
-    double m_largest = 1.0;             // cost so far
+    RecentLargest m_largest;            // cost
     std::size_t m_class = EVEN;         // whose turn it is
     bool m_isContested = false;         // whether both had something waiting at the last front()
 };

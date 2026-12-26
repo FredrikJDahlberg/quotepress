@@ -155,12 +155,7 @@ class WheelScheduler : public Polling<WheelScheduler>
         slot.range = m_popularity.rangeOfKey(key);
         if (m_popularity.bucketOfRange(slot.range) != before && slot.isWaiting)
         {
-            const std::uint64_t soonest = m_wheel.now() + intervalOf(key, slot.cost);
-            if (soonest < m_wheel.turnOf(key))
-            {
-                m_wheel.remove(key);
-                m_wheel.add(key, soonest);
-            }
+            moveUp(key);
         }
     }
 
@@ -177,13 +172,20 @@ class WheelScheduler : public Polling<WheelScheduler>
     }
 
     /**
-     * Gives the flows these weights from now on, in place of the counts: see Popularity::setWeights(). What waits
-     * keeps its turn.
+     * Gives the flows these weights from now on, in place of the counts: see Popularity::setWeights(). A flow
+     * that waits for longer than its usual interval now is has its turn after that. The others keep their turns.
      */
     void setWeights(const std::vector<double>& weights)
     {
         m_popularity.setWeights(weights);
         takeWeights();
+        for (Key key = 0; key < m_popularity.keyCount(); ++key)
+        {
+            if (m_wheel.extraOf(key).isWaiting)
+            {
+                moveUp(key);
+            }
+        }
     }
 
     /** Lets the counts so far weigh less: see Popularity::fade(). What waits keeps its turn. */
@@ -215,6 +217,17 @@ class WheelScheduler : public Polling<WheelScheduler>
     {
         const std::uint32_t bucket = m_popularity.bucketOfRange(m_wheel.extraOf(key).range);
         return static_cast<std::uint64_t>(std::clamp(cost * m_ticks[bucket], 1.0, LONGEST));
+    }
+
+    /** A flow that waits does so for no more than an interval at its present weight, from now on. */
+    void moveUp(const Key key)
+    {
+        const std::uint64_t soonest = m_wheel.now() + intervalOf(key, m_wheel.extraOf(key).cost);
+        if (soonest < m_wheel.turnOf(key))
+        {
+            m_wheel.remove(key);
+            m_wheel.add(key, soonest);
+        }
     }
 
     // A part of the interval, evenly over all parts from one call to the next. If many flows are scheduled at once,

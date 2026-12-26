@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -198,11 +199,14 @@ class Popularity
      * Also how to start from past counts: add them, scaled to the weight they are to have, and rebalance. Does nothing
      * if there are weights.
      *
-     * @param amount not negative
+     * @param amount from 0 to 1e100, which an assert checks. Without asserts, any other is ignored.
      */
     void count(const Key key, const double amount = 1.0)
     {
-        if (hasWeights())
+        const bool isUsable =
+            amount >= 0.0 && amount <= MAX_AMOUNT; // false for a NaN, which would spread to all shares
+        assert(isUsable && "an amount must be from 0 to 1e100");
+        if (!isUsable || hasWeights())
         {
             return;
         }
@@ -364,6 +368,7 @@ class Popularity
     static constexpr std::uint64_t LOWEST_BITS = static_cast<std::uint64_t>(1023 + LOWEST_POWER) << 3;
     static constexpr std::size_t MAX_WEIGHTS = 65'536;
     static constexpr double MAX_UNIT = 0x1.0p64;
+    static constexpr double MAX_AMOUNT = 1e100;
 
     struct Bucket
     {

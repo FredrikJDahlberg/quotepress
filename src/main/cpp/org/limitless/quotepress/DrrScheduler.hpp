@@ -13,6 +13,7 @@
 
 #include "org/limitless/quotepress/Polling.hpp"
 #include "org/limitless/quotepress/Popularity.hpp"
+#include "org/limitless/quotepress/RecentLargest.hpp"
 
 namespace org::limitless::quotepress {
 
@@ -21,6 +22,13 @@ enum class DrrRule
 {
     MAY_OWE, // while it is above 0. What a message costs need not be known before it is sent
     COVERED, // while it covers the next message, as published. That must be announced
+};
+
+/** What quantums are in proportion to. */
+enum class DrrLargest
+{
+    OF_LATE, // the largest cost of late, which has to be kept track of
+    GIVEN,   // a largest cost that the application knows
 };
 
 /**
@@ -32,6 +40,7 @@ enum class DrrRule
  * can go below 0, by less than one message, and the flow pays that debt back from its next quantums. The debt also
  * stays when the flow's queue empties. Between two flows that stay active, with weights that stay the same, what they
  * have sent in relation to their quantums differs by less than 1 + largest cost / quantum, however long it takes.
+ * Quantums are in proportion to the largest cost of late, and change with it only from one round to the next.
  *
  * A flow with a single message at a time, as when newer ones replace it, sends at most once for each round. It can
  * still be favored, as those with quantums of less than a message miss rounds, but by no more than about `rounds`
@@ -40,29 +49,44 @@ enum class DrrRule
  * With DrrRule::COVERED it is as in the paper, but for the weights: a flow sends only what its deficit counter covers,
  * keeps the rest for its next turn, and loses it when its queue empties. This needs announce(), which AllMessages
  * calls.
+ *
+ * With DrrLargest::GIVEN, quantums never change with the costs, and nothing is kept track of. That takes less code for
+ * each send, which compilers then tend to put in line.
  */
-template<DrrRule RULE>
-class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
+template<DrrRule RULE, DrrLargest LARGEST = DrrLargest::OF_LATE>
+class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE, LARGEST>>
 {
+    static constexpr bool IS_TRACKED = LARGEST == DrrLargest::OF_LATE;
+
   public:
     /**
-     * @param rounds in how many turns the least popular flow can pay for the most costly message so far. More make for
+     * @param rounds in how many turns the least popular flow can pay for the most costly message of late. More make for
      * shorter bursts of the popular flows, so that they wait less for each other, but a send can take the time to go
-     * past each waiting flow as often. With 1, a quantum covers any message, as the paper has it.
+     * past each waiting flow as often. With 1, a quantum covers any message, as the paper has it. A cost counts for
+     * this many rounds or more, and is forgotten after about twice as many.
      * @throws std::invalid_argument for no flows, no rounds or unusable settings
      */
     explicit BasicDrrScheduler(const std::size_t keyCount, const Settings& settings = {},
-                               const std::uint32_t rounds = RULE == DrrRule::COVERED ? 1 : 16) :
-      m_popularity(keyCount, settings),
-      m_slots(keyCount),
-      m_line(std::bit_ceil(2 * std::max<std::size_t>(keyCount, 1))),
-      m_rounds(rounds)
+                               const std::uint32_t rounds = RULE == DrrRule::COVERED ? 1 : 16)
+        requires(IS_TRACKED)
+      : BasicDrrScheduler(RecentLargest(rounds), keyCount, settings, rounds)
+    {}
+
+    /**
+     * @param rounds in how many turns the least popular flow can pay for a message of the largest cost
+     * @param largestCost above 0, in the same unit as what is charged: the size of the largest message, or 1 if all are
+     * charged alike. A message that costs more is paid for as well, in more rounds.
+     * @throws std::invalid_argument for no flows, no rounds, no cost or unusable settings
+     */
+    BasicDrrScheduler(const std::size_t keyCount, const Settings& settings, const std::uint32_t rounds,
+                      const double largestCost)
+        requires(!IS_TRACKED)
+      : BasicDrrScheduler(GivenLargest{ largestCost }, keyCount, settings, rounds)
     {
-        if (rounds == 0)
+        if (!(largestCost > 0.0 && largestCost <= 1e100))
         {
-            throw std::invalid_argument("there must be at least one round");
+            throw std::invalid_argument("the largest cost must be above 0");
         }
-        takeWeights();
     }
 
     /**
@@ -92,8 +116,13 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
             insertLast(key);
             return true;
         }
-        // Nothing is saved up while idle. What it owes stays, unless there was nobody to owe it to.
+        // Nothing is saved up while idle. What it owes stays, unless there was nobody to owe it to. It is no more than
+        // the largest cost of late: of an older one, the rounds that it was away for would have paid the rest.
         slot.deficit = slot.period == m_period ? std::min(slot.deficit, 0.0) : 0.0;
+        if constexpr (IS_TRACKED)
+        {
+            slot.deficit = std::max(slot.deficit, -m_largest.latest());
+        }
         insertLast(key);
         return true;
     }
@@ -133,7 +162,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
         requires(RULE == DrrRule::COVERED)
     {
         m_slots[key].nextCost = cost;
-        m_largest = std::max(m_largest, cost);
+        see(cost);
     }
 
     /** The flow whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
@@ -171,7 +200,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
         assert(!this->isSending() && "a callback must not call poll(), fill(), front() or pop()");
         assert(m_slots[m_front].isWaiting && "pop() without front()");
         assert(cost > 0.0 && "a message must cost something");
-        m_largest = std::max(m_largest, cost);
+        see(cost);
         auto& slot = m_slots[m_front];
         slot.deficit -= cost;
         if constexpr (RULE == DrrRule::COVERED)
@@ -239,10 +268,10 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
         return m_popularity;
     }
 
-    /** What the flow would be given if its turn started now. */
+    /** What the flow would be given if its turn started now, in this round. */
     [[nodiscard]] double quantumOf(const Key key) const
     {
-        return m_quantums[m_popularity.bucketOfRange(m_slots[key].range)] * m_largest;
+        return m_quantums[m_popularity.bucketOfRange(m_slots[key].range)] * m_largest.value();
     }
 
   private:
@@ -250,6 +279,41 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
 
     struct Nothing
     {};
+
+    struct GivenLargest
+    {
+        double cost;
+
+        [[nodiscard]] double value() const noexcept
+        {
+            return cost;
+        }
+    };
+
+    using Largest = std::conditional_t<IS_TRACKED, RecentLargest, GivenLargest>;
+
+    BasicDrrScheduler(const Largest& largest, const std::size_t keyCount, const Settings& settings,
+                      const std::uint32_t rounds) :
+      m_popularity(keyCount, settings),
+      m_slots(keyCount),
+      m_line(std::bit_ceil(2 * std::max<std::size_t>(keyCount, 1))),
+      m_rounds(rounds),
+      m_largest(largest)
+    {
+        if (rounds == 0)
+        {
+            throw std::invalid_argument("there must be at least one round");
+        }
+        takeWeights();
+    }
+
+    void see(const double cost) noexcept
+    {
+        if constexpr (IS_TRACKED)
+        {
+            m_largest.see(cost);
+        }
+    }
 
     struct Slot
     {
@@ -275,8 +339,23 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
 
     void startTurn(const Key first)
     {
+        if constexpr (IS_TRACKED)
+        {
+            if (static_cast<std::int32_t>(m_slots[first].at - m_roundEnd) >= 0)
+            {
+                startRound();
+            }
+        }
         m_turn = first;
         m_slots[first].deficit += quantumOf(first);
+    }
+
+    /** It lasts until all that wait now have had their turn. */
+    void startRound()
+        requires(IS_TRACKED)
+    {
+        m_largest.startRound();
+        m_roundEnd = m_tail;
     }
 
     [[nodiscard]] Key& lineAt(const std::uint32_t place)
@@ -323,14 +402,23 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
             return;
         }
         std::uint32_t to = m_head;
+        [[maybe_unused]] std::uint32_t roundEnd = m_roundEnd;
         for (std::uint32_t from = m_head; from != m_tail; ++from)
         {
+            if constexpr (IS_TRACKED)
+            {
+                roundEnd = from == m_roundEnd ? to : roundEnd;
+            }
             const Key key = lineAt(from);
             if (m_slots[key].at == from && m_slots[key].isWaiting)
             {
                 m_slots[key].at = to;
                 lineAt(to++) = key;
             }
+        }
+        if constexpr (IS_TRACKED)
+        {
+            m_roundEnd = m_roundEnd == m_tail ? to : roundEnd;
         }
         m_tail = to;
     }
@@ -348,6 +436,10 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
         if (--m_waiting == 0)
         {
             ++m_period; // nobody owes for sends that no other flow wanted
+            if constexpr (IS_TRACKED)
+            {
+                startRound();
+            }
         }
     }
 
@@ -365,9 +457,12 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
         double least = std::numeric_limits<double>::infinity();
         for (std::uint32_t bucket = 0; bucket < m_popularity.bucketCount(); ++bucket)
         {
-            const auto keys = static_cast<double>(std::max<std::size_t>(m_popularity.keysIn(bucket), 1));
-            m_quantums[bucket] = m_popularity.shareOf(bucket) / keys;
-            least = std::min(least, m_quantums[bucket]);
+            const std::size_t keys = m_popularity.keysIn(bucket);
+            m_quantums[bucket] = m_popularity.shareOf(bucket) / static_cast<double>(std::max<std::size_t>(keys, 1));
+            if (keys != 0) // no flow gets into an empty one below the others, as counts only grow until a rebalance
+            {
+                least = std::min(least, m_quantums[bucket]);
+            }
         }
         for (double& quantum : m_quantums)
         {
@@ -380,10 +475,11 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
     std::vector<Key> m_line;        // the active list, circular, with holes; its size is a power of 2
     std::uint32_t m_head = 0;       // of the line; places are counted on and on, and wrap around
     std::uint32_t m_tail = 0;       // after the last
+    std::uint32_t m_roundEnd = 0;   // the first place that is not of this round, if that is tracked
     std::vector<double> m_quantums; // of a flow of the bucket, in units of the largest cost
     double m_rounds;
     std::uint32_t m_rescales = 0; // of the Popularity, that the ranges are from
-    double m_largest = 1.0;       // cost so far
+    Largest m_largest;            // cost
     std::size_t m_waiting = 0;
     std::uint32_t m_period = 1; // of having something waiting
     Key m_turn = NONE;          // whose turn has started
@@ -392,6 +488,9 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
 
 /** For any use. */
 using DrrScheduler = BasicDrrScheduler<DrrRule::MAY_OWE>;
+
+/** For any use, when the largest cost is known: faster, and with quantums that are right from the first message on. */
+using FixedDrrScheduler = BasicDrrScheduler<DrrRule::MAY_OWE, DrrLargest::GIVEN>;
 
 /** For AllMessages, when the callback returns the size of the message. */
 using ExactDrrScheduler = BasicDrrScheduler<DrrRule::COVERED>;
