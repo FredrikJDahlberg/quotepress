@@ -1,5 +1,11 @@
 # Changelog
 
+## Not yet released
+
+- CMake 3.22 is enough, where 3.25 was needed. That is the version of Ubuntu 22.04.
+- An example, `examples/prices.cpp`.
+- The readme is shorter, and the rest of it is in `docs`.
+
 ## 0.1.0 (2026-12-26)
 
 The first version:

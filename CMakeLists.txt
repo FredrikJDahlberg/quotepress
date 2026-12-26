@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.22)
 project(quotepress VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -74,9 +74,11 @@ if(QUOTEPRESS_BUILD_TESTS)
             quotepress_warrant_simulation quotepress_two_class_simulation)
         target_include_directories(${target} PRIVATE src/test/cpp)
     endforeach()
+    add_executable(quotepress_example examples/prices.cpp)
+    add_test(NAME example COMMAND quotepress_example)
     add_executable(quotepress_benchmark ${TEST_PATH}/Benchmark.cpp)
     foreach(target IN ITEMS quotepress_tests quotepress_simulation quotepress_book_simulation quotepress_queue_simulation
-            quotepress_warrant_simulation quotepress_two_class_simulation quotepress_benchmark)
+            quotepress_warrant_simulation quotepress_two_class_simulation quotepress_example quotepress_benchmark)
         target_link_libraries(${target} PRIVATE quotepress)
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
         if(QUOTEPRESS_SANITIZE)
