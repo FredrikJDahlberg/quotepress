@@ -398,6 +398,15 @@ TEST(Scheduler, IsByDrrUnlessToldOtherwise)
     static_assert(std::is_same_v<decltype(scheduler), Scheduler<DrrScheduler>>);
     Scheduler one({ { .flows = 2 } });
     static_assert(std::is_same_v<decltype(one), Scheduler<DrrScheduler>>);
+    Scheduler<WheelScheduler> byWheel({ { .flows = 2 } });
+    EXPECT_TRUE(byWheel.schedule(1));
+    LatestMessages<Scheduler<>> latest({ { .flows = 2 } }, 8);
+    EXPECT_EQ(latest.waiting(), 0u);
+    AllMessages<Scheduler<>> all({ { .flows = 2 } }, 8, { .messages = 1 });
+    EXPECT_EQ(all.waiting(), 0u);
+    const std::vector<FlowClass> classes{ { .flows = 2 } };
+    Scheduler given(classes);
+    static_assert(std::is_same_v<decltype(given), Scheduler<DrrScheduler>>);
     Scheduler rounds({ { .flows = 2 } }, 4u); // what else DrrScheduler takes
     EXPECT_TRUE(rounds.schedule(1));
     EXPECT_EQ(rounds.front(), 1u);

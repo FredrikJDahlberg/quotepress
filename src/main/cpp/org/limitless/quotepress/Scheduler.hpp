@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -80,6 +81,12 @@ class Scheduler : public Polling<Scheduler<Weighted>>
         }
         m_class = m_classes.size() - 1;
     }
+
+    /** The same for classes in braces, which GCC 11 cannot tell from a copy of a scheduler if there is only one. */
+    template<typename... Others>
+    explicit Scheduler(const std::initializer_list<FlowClass> classes, const Others&... others) :
+      Scheduler(std::vector<FlowClass>(classes), others...)
+    {}
 
     /**
      * To be called when a flow has something to send. If it waits already, it keeps its place.
@@ -350,5 +357,8 @@ class Scheduler : public Polling<Scheduler<Weighted>>
 
 template<typename... Others>
 Scheduler(const std::vector<FlowClass>&, const Others&...) -> Scheduler<DrrScheduler>;
+
+template<typename... Others>
+Scheduler(std::initializer_list<FlowClass>, const Others&...) -> Scheduler<DrrScheduler>;
 
 } // namespace org::limitless::quotepress
