@@ -13,7 +13,8 @@ namespace org::limitless::quotepress {
 
 /**
  * Flows in the order of their turns, and those with the same turn in the order they were added. A hierarchical timing
- * wheel, but turns need not be times: it goes straight to the next flow, however far off its turn is.
+ * wheel (Varghese and Lauck, 1987), but turns need not be times: it goes straight to the next flow, however far off its
+ * turn is.
  *
  * Level 0 has a slot for each of 64 turns, level 1 for each 64 times 64 and so on. A flow is moved down a level when
  * its slot is reached, so no operation depends on the number of flows, and a flow is moved at most ten times.

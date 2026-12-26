@@ -1,15 +1,15 @@
 # quotepress
 
 Decides which flow sends next when there is more to send than there is bandwidth for: deficit round robin (DRR) with
-weights that follow how popular the flows are, and some alternatives to it. Popular flows get more of the bandwidth, and
-no flow is starved. A flow is whatever has messages of its own: an instrument, an account, a sensor. What makes one
-popular is up to the application.
+weights that follow how popular the flows are, and two schedulers that use virtual time instead of rounds. Popular flows
+get more of the bandwidth, and no flow is starved. A flow is whatever has messages of its own: an instrument, an
+account, a sensor. What makes one popular is up to the application.
 
 A header-only C++20 library without dependencies.
 
 ## Terms
 
-The terms are those of DRR (Shreedhar and Varghese, *Efficient Fair Queueing Using Deficit Round Robin*, 1995):
+The terms are those of DRR, as [Shreedhar and Varghese](#references) published it:
 
 | Term | Here |
 |---|---|
@@ -32,12 +32,25 @@ The scheduler knows only flows, never messages, so it cannot merge or drop any. 
 active, and is called when it is a flow's turn. It then makes the message from its latest data, and writes it straight
 into the output.
 
+There are three methods. All share the bandwidth in proportion to the same weights, and differ in how they choose who
+sends next:
+
+| | `DrrScheduler` | `WheelScheduler` | `Scheduler` |
+|---|---|---|---|
+| Method | Deficit round robin | Virtual time for each flow | Virtual time for each bucket of flows, round robin in it |
+| Sends next | The next flow on the active list that is not in debt | The flow with the earliest turn | The next flow of the bucket with the earliest turn |
+| A message | Lowers the flow's deficit counter | Moves the flow's own turn on | Moves the turn of the whole bucket on |
+| Fair between flows | Yes, by bytes | Yes, by bytes | No, only between buckets |
+| Popular flows | Send in bursts, of up to a quantum for each round | Are spread out evenly | Share their bucket's turns, one message each |
+
+`RoundRobin` and `TwoClassScheduler` are made of these: see [Which scheduler](#which-scheduler).
+
 ### Deficit round robin
 
 `DrrScheduler` goes round the active list. At its turn, a flow's quantum is added to its deficit counter. It sends while
 the counter is above 0, and each message takes its cost from it. Then the next flow has its turn.
 
-It differs from DRR as published in these ways:
+It differs from DRR as [published](#references) in these ways:
 
 - **The weights change.** They follow the counts, such as of trades, instead of being set for each flow.
 - **A message is charged after it is sent**, as its size is known only then. So the deficit counter need not cover the
@@ -62,19 +75,34 @@ The weights are the same for all schedulers that have any:
   that all flows share alike. For this, every flow counts one more than it was counted. A flow's weight is its bucket's
   share divided by the flows in it.
 
-### Fair queueing between buckets
+### Virtual time for each flow
 
-`Scheduler` is not DRR between flows: it has no quantums and no deficit counters.
+`WheelScheduler` is not DRR: it has no rounds, no quantums and no deficit counters. It is close to start-time fair
+queueing.
 
-- Each bucket has an active list of its own, and its flows take turns, one message each.
-- Between the buckets it is weighted fair queueing: the bucket whose turn is earliest sends next, and its turn moves on
-  by cost / share. An idle bucket saves nothing up, and owes nothing for sending while no other was active.
+- Each flow has a turn, which is a point in virtual time, and the flow with the earliest turn sends next. Virtual time is
+  counted in cost, not in seconds: it moves on as messages are sent, so no clock is needed.
+- After a message, the flow's turn moves on by cost / weight. This does what the deficit counter does in DRR: a flow that
+  sent much waits longer for its next turn, and no other flow pays for it.
+- A popular flow's turns are close together, so it need not wait for a round to pass. That makes for lower delays than
+  with DRR in most cases, above all for flows with one message at a time.
+- A flow that becomes active waits for a part of its usual interval, so that popular flows go before it. It saves nothing
+  up while idle. What it owes stays, unless no flow was active in between.
+- The turns are in a hierarchical timing wheel, as [Varghese and Lauck](#references) published it for timers. Here it
+  holds virtual time, and goes straight to the next turn instead of ticking through the empty ones. Flows are never
+  sorted, so the work for a message does not grow with their number, but it is more than with the others in many cases:
+  see [Cost](#cost).
 
-### A turn for each flow
+### Virtual time for each bucket
 
-`WheelScheduler` has no rounds and no quantums. Each flow has a turn of its own, in a timing wheel, which moves on by
-cost / weight: so a flow pays for its own bytes, as with a deficit counter, by waiting longer for its next turn. The
-wheel turns by cost, not by time: it needs no clock and goes straight to the next active flow.
+`Scheduler` is not DRR either. It is weighted fair queueing, but between the buckets and not between the flows.
+
+- Each bucket has a turn in virtual time. The bucket with the earliest sends next, and its turn moves on by cost / share.
+  There are at most 64 buckets, so finding the earliest takes little time however many flows there are.
+- Each bucket has an active list of its own, and its flows take turns, one message each, whatever the size.
+- A flow does not pay for what it sends: its bucket does. While nearly all flows are active, each gets about its share.
+  If few are, those few get all that their bucket has.
+- An idle bucket saves nothing up, and owes nothing for sending while no other was active.
 
 ### Using one
 
@@ -170,8 +198,8 @@ can carry over IPv4. `AllMessages` has one room for all flows; without `perKey`,
 | | Method | Fair between | Suits |
 |---|---|---|---|
 | `DrrScheduler` | DRR | Flows that stay active, by bytes, within a fixed bound | Flows with several messages in their queue |
-| `WheelScheduler` | A turn for each flow | Flows, by bytes | Flows with one message at a time, or low delays for popular flows |
-| `Scheduler` | Fair queueing between buckets, round robin in them | Buckets only | When nearly all flows are active, and messages are of similar sizes |
+| `WheelScheduler` | Virtual time for each flow | Flows, by bytes | Flows with one message at a time, or low delays for popular flows |
+| `Scheduler` | Virtual time for each bucket, round robin in it | Buckets only | When nearly all flows are active, and messages are of similar sizes |
 | `RoundRobin` | Round robin, without quantums | Flows, by messages | Flows that are too seldom counted to tell apart, with messages of similar sizes |
 | `TwoClassScheduler` | DRR between two classes | Two classes, by bytes | Some flows to weight, and many others that change all the time but are seldom counted |
 
@@ -480,3 +508,19 @@ ctest --test-dir cmake-build-release
 ```
 
 `-DQUOTEPRESS_SANITIZE=ON` adds the address and undefined behavior sanitizers. The tests fetch GoogleTest.
+
+## References
+
+**Deficit round robin.** M. Shreedhar and George Varghese, "Efficient Fair Queueing Using Deficit Round Robin",
+*Proceedings of ACM SIGCOMM '95*, 1995, pages 231–242.
+[doi:10.1145/217382.217453](https://doi.org/10.1145/217382.217453)
+
+Also in *IEEE/ACM Transactions on Networking*, volume 4, number 3, June 1996, pages 375–385.
+[doi:10.1109/90.502236](https://doi.org/10.1109/90.502236)
+
+**Timing wheel.** George Varghese and Tony Lauck, "Hashed and Hierarchical Timing Wheels: Data Structures for the
+Efficient Implementation of a Timer Facility", *Proceedings of the 11th ACM Symposium on Operating Systems Principles
+(SOSP '87)*, 1987, pages 25–38. [doi:10.1145/41457.37504](https://doi.org/10.1145/41457.37504)
+
+Also in *IEEE/ACM Transactions on Networking*, volume 5, number 6, December 1997, pages 824–834.
+[doi:10.1109/90.650142](https://doi.org/10.1109/90.650142)
