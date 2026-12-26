@@ -4,15 +4,17 @@
 
 The simulations are of market data: the flows are instruments, and trades make them popular.
 
-**With the same bandwidth, the traded instruments get up to 60 times more of their updates through, and fresher ones.**
-Here they are the ten of 2,000 that have 85 % of the trades. How many of their updates were sent, instead of merged into
-newer ones / their mean age at a trade, in sends, for seed 1:
+**With the same bandwidth, the traded instruments get more of their updates through, and fresher ones: up to 60 times
+more in this made-up market.** Its trading is very concentrated: the traded instruments are the ten of 2,000 that have
+85 % of the trades. Where trading is more spread out, they gain less: try it [with your own
+market](#a-market-that-was-measured). How many of their updates were sent, instead of merged into
+newer ones / the p50, p99 and p99.9 of their age at a trade, in sends, for seed 1:
 
 | | Load 1.2 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
-| Plain conflation | 60 % / 2.8 | 4.2 % / 127 | 0.5 % / 545 | 76 % / 198 |
-| **By count, limits 10 and 100** | 83 % / 0.5 | 56 % / 2.4 | 32 % / 5.0 | 96 % / 0.2 |
-| Square root, limits 10 and 100 | 66 % / 1.9 | 19 % / 20 | 6.2 % / 43 | 83 % / 7.0 |
+| Plain conflation | 60 % / 0.0 / 18 / 24 | 4.2 % / 126 / 286 / 316 | 0.5 % / 552 / 1,089 / 1,121 | 76 % / 0.0 / 1,874 / 1,975 |
+| **By count, limits 10 and 100** | 83 % / 0.0 / 5.7 / 8.4 | 56 % / 0.1 / 13 / 17 | 32 % / 4.0 / 18 / 23 | 96 % / 0.0 / 5.2 / 9.5 |
+| Square root, limits 10 and 100 | 66 % / 0.0 / 13 / 17 | 19 % / 18 / 58 / 66 | 6.2 % / 42 / 105 / 120 | 83 % / 0.0 / 95 / 123 |
 
 The schedulers conflate nothing: here the application has chosen to keep only the latest update of each flow, as with
 `LatestMessages`. More updates sent is data of a higher resolution. The load is updates per send, so at a load of 4
@@ -24,61 +26,84 @@ updates per send. Each cell has, for seed 1:
 
 1. how many of the dominant flows' updates were merged into newer ones: **lower is better**, as those are never seen by
    receivers, and at 99 % they get one update of a hundred,
-2. the mean age: for how long receivers had lacked a newer update of a flow at the moment it traded,
-3. **the mean age of the dominant flows only**, the traded instruments,
-4. the longest that any flow waited.
+2. **the p50, p99 and p99.9 of the age of the dominant flows' data**, the traded instruments: for how long receivers had
+   lacked a newer update of a flow at the moment it traded. At a p99 of 5, one trade of a hundred had data that was
+   older than 5 sends,
+3. the longest that any flow waited.
+
+There is no mean, as most ages are short and a few very long. The p50 shows how it is most of the time, the p99 and
+p99.9 how it is when much waits.
 
 One flow has 90 % of the trades:
 
 | | Load 1.2 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
-| Plain conflation | 49 % / 1.3 / 1.5 / 17 | 99 % / 74 / 80 / 250 | 100 % / 518 / 533 / 1,137 | 29 % / 193 / 206 / 2,000 |
-| **By count, limits 10 and 100** | 26 % / 2.0 / 0.5 / 858 | 49 % / 41 / 1.1 / 3,433 | 72 % / 104 / 1.6 / 4,936 | 8 % / 8.3 / 0.2 / 2,590 |
-| By count, 10 buckets | 25 % / 1.7 / 0.5 / 1,092 | 44 % / 42 / 0.9 / 4,640 | 66 % / 104 / 1.3 / 7,972 | 7 % / 5.4 / 0.2 / 2,694 |
-| By count, limits from a past day | 29 % / 1.2 / 0.6 / 1,112 | 61 % / 27 / 2.3 / 4,509 | 78 % / 82 / 4.3 / 8,037 | 14 % / 5.4 / 0.8 / 2,688 |
-| Square root, limits 10 and 100 | 36 % / 0.8 / 0.8 / 164 | 90 % / 8.8 / 6.0 / 789 | 98 % / 43 / 16 / 1,803 | 24 % / 7.9 / 3.5 / 2,083 |
-| Square root, 10 buckets | 35 % / 0.8 / 0.8 / 236 | 88 % / 7.7 / 5.0 / 997 | 97 % / 37 / 12 / 2,048 | 23 % / 6.6 / 2.5 / 2,162 |
+| Plain conflation | 49 % / 0.9 / 7.4 / 11 / 17 | 99 % / 77 / 191 / 221 / 250 | 100 % / 531 / 1,058 / 1,090 / 1,137 | 29 % / 0.0 / 1,902 / 1,988 / 2,000 |
+| **By count, limits 10 and 100** | 26 % / 0.3 / 2.4 / 3.1 / 858 | 49 % / 1.0 / 3.7 / 4.8 / 3,433 | 72 % / 1.4 / 4.6 / 5.8 / 4,936 | 8 % / 0.0 / 1.8 / 2.6 / 2,590 |
+| By count, 10 buckets | 25 % / 0.2 / 2.2 / 2.9 / 1,092 | 44 % / 0.9 / 3.2 / 4.5 / 4,640 | 66 % / 1.3 / 3.7 / 5.1 / 7,972 | 7 % / 0.0 / 1.7 / 2.5 / 2,694 |
+| By count, limits from a past day | 29 % / 0.4 / 3.1 / 4.5 / 1,112 | 61 % / 1.4 / 11 / 15 / 4,509 | 78 % / 1.9 / 19 / 24 / 8,037 | 14 % / 0.0 / 12 / 23 / 2,688 |
+| Square root, limits 10 and 100 | 36 % / 0.5 / 3.8 / 5.7 / 164 | 90 % / 5.6 / 16 / 19 / 789 | 98 % / 15 / 37 / 44 / 1,803 | 24 % / 0.0 / 34 / 39 / 2,083 |
+| Square root, 10 buckets | 35 % / 0.5 / 3.6 / 4.9 / 236 | 88 % / 4.6 / 14 / 17 / 997 | 97 % / 11 / 31 / 37 / 2,048 | 23 % / 0.0 / 27 / 35 / 2,162 |
 
 Ten flows have 85 %:
 
 | | Load 1.2 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
-| Plain conflation | 40 % / 2.4 / 2.8 / 41 | 96 % / 115 / 127 / 348 | 100 % / 525 / 545 / 1,166 | 24 % / 180 / 198 / 2,000 |
-| **By count, limits 10 and 100** | 17 % / 7.4 / 0.5 / 1,457 | 44 % / 68 / 2.4 / 3,840 | 68 % / 167 / 5.0 / 5,798 | 4 % / 10 / 0.2 / 2,616 |
-| By count, 10 buckets | 14 % / 7.1 / 0.5 / 2,025 | 39 % / 69 / 2.5 / 5,861 | 66 % / 160 / 5.8 / 8,838 | 3 % / 7.8 / 0.1 / 2,748 |
-| By count, limits from a past day | 13 % / 6.8 / 0.4 / 2,029 | 38 % / 75 / 2.3 / 5,795 | 65 % / 167 / 5.3 / 8,869 | 3 % / 8.5 / 0.1 / 2,762 |
-| Square root, limits 10 and 100 | 34 % / 2.0 / 1.9 / 365 | 81 % / 30 / 20 / 1,284 | 94 % / 87 / 43 / 2,056 | 17 % / 15 / 7.0 / 2,199 |
-| Square root, 10 buckets | 33 % / 2.0 / 1.8 / 485 | 80 % / 25 / 18 / 1,545 | 94 % / 74 / 39 / 2,483 | 16 % / 11 / 5.1 / 2,293 |
+| Plain conflation | 40 % / 0.0 / 18 / 24 / 41 | 96 % / 126 / 286 / 316 / 348 | 100 % / 552 / 1,089 / 1,121 / 1,166 | 24 % / 0.0 / 1,874 / 1,975 / 2,000 |
+| **By count, limits 10 and 100** | 17 % / 0.0 / 5.7 / 8.4 / 1,457 | 44 % / 0.1 / 13 / 17 / 3,840 | 68 % / 4.0 / 18 / 23 / 5,798 | 4 % / 0.0 / 5.2 / 9.5 / 2,616 |
+| By count, 10 buckets | 14 % / 0.0 / 6.9 / 20 / 2,025 | 39 % / 0.0 / 34 / 58 / 5,861 | 66 % / 2.7 / 61 / 87 / 8,838 | 3 % / 0.0 / 3.1 / 16 / 2,748 |
+| By count, limits from a past day | 13 % / 0.0 / 5.6 / 12 / 2,029 | 38 % / 0.0 / 26 / 45 / 5,795 | 65 % / 2.6 / 41 / 73 / 8,869 | 3 % / 0.0 / 3.2 / 14 / 2,762 |
+| Square root, limits 10 and 100 | 34 % / 0.0 / 13 / 17 / 365 | 81 % / 18 / 58 / 66 / 1,284 | 94 % / 42 / 105 / 120 / 2,056 | 17 % / 0.0 / 95 / 123 / 2,199 |
+| Square root, 10 buckets | 33 % / 0.0 / 14 / 27 / 485 | 80 % / 14 / 82 / 116 / 1,545 | 94 % / 32 / 168 / 221 / 2,483 | 16 % / 0.0 / 83 / 187 / 2,293 |
 
 Bursts are of an update for every flow, each 10,000 sends, at a load of 0.5 otherwise.
 
 - **By count, the default, merges the least of what popular flows send.** At twice what can be sent, 39 to 49 % with
   ten buckets or limits of 10 and 100, and 80 % or more with the square root or plain conflation.
-- **The overall mean hides what they gain.** At a load of 4, data of the ten dominant flows is 5.0 sends old by count,
-  39 to 43 with the square root, and 545 with plain conflation.
-- **The others pay for it when overloaded.** They wait for thousands of sends, and their trades make the mean age higher
-  than with the square root, though at loads of 2 and 4 lower than with plain conflation.
-- Set `exponent` to 0.5 if the average freshness of all data matters more than the popular flows.
-- Ten buckets merge somewhat less of the dominant flows' updates than limits of 10 and 100, which have shorter longest
-  waits.
+- **Their data is the freshest too.** At a load of 4, the p99 of the ten dominant flows is 18 sends with limits of 10
+  and 100, 105 to 168 with the square root, and 1,089 with plain conflation.
+- **The others pay for it when overloaded.** They wait for thousands of sends. At a load of 4, the p99 of all trades is
+  3,000 to 4,000 with ten buckets or limits of 10 and 100, against less than 1,100 with plain conflation.
+- Set `exponent` to 0.5 if the oldest data of all flows matters more than the popular flows. At loads of 2 and 4, the
+  p99 of all trades is then much lower than by count: about a third of it at a load of 4.
+- Ten buckets merge somewhat less of the dominant flows' updates than limits of 10 and 100. With the limits, the longest
+  waits are shorter, and when ten flows dominate and it is overloaded, so is their p99: 18 instead of 61 at a load of 4.
 - When all flows trade alike there is nothing to gain. Limits that follow the counts then make for longer waits, up to
   8,356 sends.
-- At the opening, history spares the dominant flow: 65 % of its updates are merged, instead of 86 %. History that points
-  at the wrong flow is worse than none (96 %).
+- At the opening, history spares the dominant flow: 65 % of its updates are merged, instead of 86 %, and the p99 of its
+  age is 3.6 instead of 16. History that points at the wrong flow is worse than none (96 % and 199).
 
 Updates of different sizes, every other flow's seven times as large as those of the rest, at four times what can be
-sent. How many of the dominant flows' updates were merged / mean age / that of the dominant flows, in sends of an
-average update:
+sent. How many of the dominant flows' updates were merged / the p50, p99 and p99.9 of their age, in sends of an average
+update:
 
 | | One flow, large updates | One flow, small updates | Ten flows, first large | Ten flows, first small |
 |---|---|---|---|---|
-| Plain conflation | 100 % / 272 / 284 | 100 % / 1,004 / 1,026 | 99 % / 461 / 481 | 100 % / 595 / 619 |
-| Charged by update | 69 % / 120 / 1.8 | 72 % / 68 / 1.4 | 66 % / 150 / 6.5 | 67 % / 157 / 6.5 |
-| Charged by the square root of the size | 70 % / 93 / 1.8 | 62 % / 62 / 1.0 | 60 % / 119 / 5.1 | 58 % / 120 / 5.2 |
-| Charged by size | 71 % / 87 / 1.9 | 54 % / 79 / 0.8 | 55 % / 133 / 5.5 | 51 % / 134 / 5.9 |
+| Plain conflation | 100 % / 284 / 574 / 602 | 100 % / 1,011 / 2,049 / 2,101 | 99 % / 483 / 960 / 1,005 | 100 % / 617 / 1,249 / 1,296 |
+| Charged by update | 69 % / 1.7 / 4.6 / 6.0 | 72 % / 1.0 / 6.1 / 8.3 | 66 % / 3.1 / 72 / 104 | 67 % / 2.7 / 72 / 114 |
+| Charged by the square root of the size | 70 % / 1.7 / 4.8 / 6.3 | 62 % / 0.6 / 4.5 / 6.7 | 60 % / 2.1 / 62 / 116 | 58 % / 1.3 / 64 / 116 |
+| Charged by size | 71 % / 1.8 / 5.0 / 6.2 | 54 % / 0.4 / 3.7 / 5.3 | 55 % / 1.5 / 80 / 148 | 51 % / 0.6 / 91 / 166 |
 
 Charging by size merges fewer of the dominant flows' updates, unless the only dominant flow has the large ones. The
 longest waits are then about twice as long. Charge by size where the shares of bandwidth themselves matter.
+
+## A market that was measured
+
+`quotepress_simulation seed file [sends]` takes how much each flow changes and trades from a file, in place of the
+made-up markets:
+
+```
+updates,trades
+1200,35
+800,2
+```
+
+There is a line for each flow, with how many updates and trades it had. It shows the 10 and the 100 most traded flows,
+at loads from 0.9 to 4, and keeps the number of updates for each trade as it was. It simulates a million sends if not
+told otherwise.
+
+Only how much each flow has is measured, not when. Real updates come in bursts, and many flows change at the same
+moment, which this leaves out.
 
 ## Order books: DRR or a wheel
 

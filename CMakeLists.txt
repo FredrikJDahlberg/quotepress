@@ -76,6 +76,9 @@ if(QUOTEPRESS_BUILD_TESTS)
     endforeach()
     add_executable(quotepress_example examples/prices.cpp)
     add_test(NAME example COMMAND quotepress_example)
+    # With made-up numbers.
+    add_test(NAME measured_market
+            COMMAND quotepress_simulation 1 ${CMAKE_CURRENT_SOURCE_DIR}/src/test/resources/measured.csv 20000)
     add_executable(quotepress_benchmark ${TEST_PATH}/Benchmark.cpp)
     foreach(target IN ITEMS quotepress_tests quotepress_simulation quotepress_book_simulation quotepress_queue_simulation
             quotepress_warrant_simulation quotepress_two_class_simulation quotepress_example quotepress_benchmark)
