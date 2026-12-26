@@ -6,7 +6,7 @@
 // but the fewer bytes each change takes.
 //
 // Time is counted in what an average update takes if it is sent by itself: 1 is 80 bytes. The load is that of all
-// updates if none were merged. For the ages, see Simulation.cpp. "Bytes" is what was sent, for each level that had
+// updates if none were merged. For latency, see Simulation.cpp. "Bytes" is what was sent, for each level that had
 // changed.
 
 #include <algorithm>
@@ -166,8 +166,8 @@ int main(const int argumentCount, const char* const* const arguments)
     const Settings byRoot{ .limits = { 10, 100 }, .exponent = 0.5 };
     for (const auto& market : markets)
     {
-        std::printf("\n%s\n%-8s %-26s %9s %9s %9s %13s %7s\n", market.name.c_str(), "load", "", "mean age", "high prio",
-                    "99 % age", "longest wait", "bytes");
+        std::printf("\n%s\n%-8s %-26s %9s %9s %9s %13s %7s\n", market.name.c_str(), "load", "", "mean lat.", "high prio",
+                    "99 % lat.", "longest wait", "bytes");
         for (const double load : { 1.0, 2.0, 4.0, 0.5 })
         {
             const double burstEvery = load < 1.0 ? 10'000.0 : 0.0;

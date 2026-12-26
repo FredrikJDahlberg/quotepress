@@ -4,10 +4,10 @@
 
 The simulations are of market data: the flows are instruments, and trades make them popular.
 
-**The data of the traded instruments is much fresher with the same bandwidth, above all in bursts, and more of their
+**The traded instruments have a much lower latency with the same bandwidth, above all in bursts, and more of their
 updates get through.** This made-up market is very concentrated: the traded instruments are the ten of 2,000 that have
 85 % of the trades. Where trading is more spread out, they gain less: try it [with your own
-market](#a-market-that-was-measured). The p50, p99 and p99.9 of the age of their data at a trade, in sends / how many of
+market](#a-market-that-was-measured). The p50, p99 and p99.9 of their latency at a trade, in sends / how many of
 their updates were sent, instead of merged into newer ones, for seed 1:
 
 | | Load 1.2 | Load 2 | Load 4 | Bursts |
@@ -26,12 +26,12 @@ updates per send. Each cell has, for seed 1:
 
 1. how many of the dominant flows' updates were merged into newer ones: **lower is better**, as those are never seen by
    receivers, and at 99 % they get one update of a hundred,
-2. **the p50, p99 and p99.9 of the age of the dominant flows' data**, the traded instruments: for how long receivers had
-   lacked a newer update of a flow at the moment it traded. At a p99 of 5, one trade of a hundred had data that was
-   older than 5 sends,
+2. **the p50, p99 and p99.9 of the latency of the dominant flows**, the traded instruments: for how long receivers had
+   lacked a newer update of a flow at the moment it traded, and 0 if they had the latest. At a p99 of 5, that was more
+   than 5 sends at one trade of a hundred,
 3. the longest that any flow waited.
 
-There is no mean, as most ages are short and a few very long. The p50 shows how it is most of the time, the p99 and
+There is no mean, as most latencies are short and a few very long. The p50 shows how it is most of the time, the p99 and
 p99.9 how it is when much waits.
 
 One flow has 90 % of the trades:
@@ -60,22 +60,22 @@ Bursts are of an update for every flow, each 10,000 sends, at a load of 0.5 othe
 
 - **By count, the default, merges the least of what popular flows send.** At twice what can be sent, 37 to 49 % with
   20 buckets or limits of 10 and 100, and 79 % or more with the square root or plain conflation.
-- **Their data is the freshest too.** At a load of 4, the p99 of the ten dominant flows is 18 sends with limits of 10
+- **Their latency is the lowest too.** At a load of 4, the p99 of the ten dominant flows is 18 sends with limits of 10
   and 100, 105 to 125 with the square root, and 1,089 with plain conflation.
 - **The others pay for it when overloaded.** They wait for thousands of sends. At a load of 4, the p99 of all trades is
   3,000 to 4,300 with 20 buckets or limits of 10 and 100, against less than 1,100 with plain conflation.
-- Set `exponent` to 0.5 if the oldest data of all flows matters more than the popular flows. At loads of 2 and 4, the
-  p99 of all trades is then much lower than by count: about a third of it at a load of 4.
+- Set `exponent` to 0.5 if the highest latency of all flows matters more than the popular flows. At loads of 2 and 4,
+  the p99 of all trades is then much lower than by count: about a third of it at a load of 4.
 - 20 buckets merge somewhat less of the dominant flows' updates than limits of 10 and 100. With the limits, the longest
   waits are shorter, and when ten flows dominate and it is overloaded, so is their p99: 18 instead of 31 at a load of 4.
 - When all flows trade alike there is nothing to gain. Limits that follow the counts then make for longer waits, up to
   8,869 sends.
 - At the opening, history spares the dominant flow: 65 % of its updates are merged, instead of 85 %, and the p99 of its
-  age is 3.7 instead of 16. History that points at the wrong flow is worse than none (92 % and 30).
+  latency is 3.7 instead of 16. History that points at the wrong flow is worse than none (92 % and 30).
 
 Updates of different sizes, every other flow's seven times as large as those of the rest, at four times what can be
-sent. How many of the dominant flows' updates were merged / the p50, p99 and p99.9 of their age, in sends of an average
-update:
+sent. How many of the dominant flows' updates were merged / the p50, p99 and p99.9 of their latency, in sends of an
+average update:
 
 | | One flow, large updates | One flow, small updates | Ten flows, first large | Ten flows, first small |
 |---|---|---|---|---|
@@ -107,8 +107,8 @@ moment, which this leaves out.
 
 ## Order books: DRR or a wheel
 
-`quotepress_book_simulation [seed]` has books of ten levels, whose messages grow while they wait. Ages are in what an
-average update takes if sent by itself. By count with limits 10 and 100, mean age / that of the dominant books /
+`quotepress_book_simulation [seed]` has books of ten levels, whose messages grow while they wait. Latencies are in what
+an average update takes if sent by itself. By count with limits 10 and 100, mean latency / that of the dominant books /
 longest wait, seed 1:
 
 | | Load 1 | Load 2 | Load 4 | Bursts |
@@ -131,8 +131,9 @@ longest wait, seed 1:
 - The mean has the trades of all books, so it hides what the dominant ones gain.
 - **In bursts, `DrrScheduler` is no better than plain conflation.** A book has one message at a time, and one without
   debt sends that at its first turn, whatever its weight. The wheel lets the popular books go first.
-- When overloaded, books in general are fresher with `DrrScheduler` and wait less than with the wheel, which gives the
-  popular ones more. At a load of 2 with one dominant book, the wheel makes them older than plain conflation does.
+- When overloaded, books in general have a lower latency with `DrrScheduler` and wait less than with the wheel, which
+  gives the popular ones more. At a load of 2 with one dominant book, the wheel makes it higher than plain conflation
+  does.
 - The wheel's strength is precision: a test finds each flow within 1 % of its share of the bytes, whatever the sizes.
 - Limits that follow the counts, charged by size, can make for very long waits: up to 28,126.
 
@@ -142,7 +143,7 @@ longest wait, seed 1:
 are popular, each with 200 counts against 1. Times are in average messages, for seed 1.
 
 How far the flow that is furthest from it is from its fair share of the bytes, while all shown keep waiting, and the
-mean delay of the popular flows' messages when they send 80 % of their share and the others always have more:
+mean latency of the popular flows' messages when they send 80 % of their share and the others always have more:
 
 | Others that wait | 1 | 100 | 1,990 |
 |---|---|---|---|
@@ -154,8 +155,8 @@ mean delay of the popular flows' messages when they send 80 % of their share and
 | `ExactDrrScheduler`, 1 round | 1.00 × / 11 | 1.00 × / 305 | 1.00 × / 2,258 |
 | `ExactDrrScheduler`, 16 rounds | 1.00 × / 5 | 1.00 × / 29 | 1.00 × / 300 |
 
-A market in which trades set the weights, and other flows become popular every 50,000. Mean delay of the popular flows'
-messages / of the others':
+A market in which trades set the weights, and other flows become popular every 50,000. Mean latency of the popular
+flows' messages / of the others':
 
 | | Load 0.7 | Load 0.95 | Load 0.7 and bursts |
 |---|---|---|---|
@@ -165,12 +166,12 @@ messages / of the others':
 | `ExactDrrScheduler`, 1 round | 2.7 / 2.9 | 13 / 18 | 470 / 831 |
 | `ExactDrrScheduler`, 16 rounds | **1.9** / 3.0 | 4.4 / 18 | **257** / 686 |
 
-- With one round, the two rules of DRR give nearly the same delays. With 16, the published rule is much better for the
+- With one round, the two rules of DRR give nearly the same latency. With 16, the published rule is much better for the
   popular flows. Most flows have one message at a time here. With `DrrScheduler`, a flow without debt sends that at its
   first turn, whatever its weight. With the published rule, it has to wait until its quantums cover the message, which
   takes a popular flow fewer rounds.
 - It also favors small messages, which are covered sooner. That is part of the gain, but not all: with messages of one
-  size, the popular flows' delay at load 0.95 is 3.2 instead of 8.1.
+  size, the popular flows' latency at load 0.95 is 3.2 instead of 8.1.
 - When the popular flows compete with others that always have more to send, as in the table before, the rules differ
   little.
 
@@ -180,7 +181,8 @@ messages / of the others':
 change at once. There is one trade for each 1,000 sends, most of them in 20 warrants, and those are replaced by others
 three times. Each of them trades about every 23,500 sends.
 
-Mean age, in sends, of the warrants that trade now: for how long a newer price has been waiting. Means of seeds 1 to 8:
+Mean latency, in sends, of the warrants that trade now: for how long a newer price has been waiting. Means of seeds 1 to
+8:
 
 | | Counts halved every | All kept, load 0.9 | Latest, load 0.9 | Latest, load 2 | Latest, load 4 |
 |---|---|---|---|---|---|
@@ -194,14 +196,14 @@ Mean age, in sends, of the warrants that trade now: for how long a newer price h
 | | 100,000 | 28 | 12 | 219 | 763 |
 | | 25,000 | 54 | 17 | 331 | 1,274 |
 
-- `WheelScheduler` keeps the traded warrants the freshest, also when every change is kept.
+- `WheelScheduler` gives the traded warrants the lowest latency, also when every change is kept.
 - Halving every 17 trades of a warrant that trades is no clear gain, although which warrants trade changes. Every 4 is
   worse than never, and every one is much worse.
 
 A common alternative is to conflate with a fixed hold-back time, alike for all. Time is divided into periods. The first
 change of a warrant in a period is sent at once. Those that follow are held back, and sent as one message at its end.
-What was let through is not merged any more. Mean age of the warrants that trade now / of the others, with the period
-that is about the best for each load, and counts halved every 400,000 sends:
+What was let through is not merged any more. Mean latency of the warrants that trade now / of the others, with the
+period that is about the best for each load, and counts halved every 400,000 sends:
 
 | | Load 0.9 | Load 2 | Load 4 |
 |---|---|---|---|
@@ -211,10 +213,11 @@ that is about the best for each load, and counts halved every 400,000 sends:
 | `DrrScheduler` | 9.8 / 23 | 149 / 522 | 541 / 1,824 |
 
 - **A fixed hold-back makes the traded warrants wait as long as those that nobody trades.** The wheel makes the others
-  wait up to 25 % longer than round robin does, for traded warrants that are 6 to 10 times as fresh.
+  wait up to 25 % longer than round robin does, for a latency of the traded ones that is 6 to 10 times lower.
 - **The period has to suit the load.** With 9,000 sends at a load of 4, more is let through than can be sent, and the
-  ages grow for as long as that lasts. With 17,000 at a load of 2, they are twice what they need to be. The schedulers
-  have no period: with only the latest price kept, a change is merged only if it waits because the output is busy.
+  latencies grow for as long as that lasts. With 17,000 at a load of 2, they are twice what they need to be. The
+  schedulers have no period: with only the latest price kept, a change is merged only if it waits because the output is
+  busy.
 - A hold-back limits what each flow sends without knowing what the output can take, which can be done where the two are
   far apart. The schedulers have to be where the output is.
 
@@ -226,8 +229,8 @@ requote its warrants at once, but only those whose rounded price changes. A few 
 warrants and of the ticks. Each of 6 market makers sends 10,000 updates a second when the market is calm and 50,000 when
 it is busy.
 
-When it is busy, the mean delay of the ordinary books' messages / the longest wait of a warrant, in milliseconds. Means
-of seeds 1 to 4:
+When it is busy, the mean latency of the ordinary books' messages / the longest wait of a warrant, in milliseconds.
+Means of seeds 1 to 4:
 
 | Messages a second | 50,000 | 100,000 | 200,000 |
 |---|---|---|---|

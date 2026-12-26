@@ -80,7 +80,7 @@ counts fade while nothing can be counted, such as at night.
 | `limits` | none | The counts from which buckets 1, 2 and so on start; rounded to within about 6 % |
 | `buckets` | 20 | 1 to 64, if no limits are given. Each starts at half of the count of the next. 20 tell flows apart down to 1 / 500,000 of the highest count, 10 only to 1 / 500 |
 | `reserve` | 0.1 | A waiting flow is sent within about flows / reserve sends if costs are equal; with `WheelScheduler`, up to 1.5 times that while the counts change |
-| `exponent` | 1 | 1 shares by count, 0 treats all flows alike. 0.5 gives the freshest data on average, but merges more of the popular flows' |
+| `exponent` | 1 | 1 shares by count, 0 treats all flows alike. 0.5 gives the lowest latency on average, but merges more of the popular flows' |
 | `growth` | 0.1 | A rebalance is due when counts have grown by this share |
 | `rebalancesItself` | `true` | Whether `poll` and `fill` rebalance when it is due |
 | `historyPerKey` | 100 | Counts are halved when they average more than this |

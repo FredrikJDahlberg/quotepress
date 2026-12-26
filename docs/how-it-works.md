@@ -100,7 +100,7 @@ queueing.
   is counted in cost, not in seconds: it moves on as messages are sent, so no clock is needed.
 - After a message, the flow's turn moves on by cost / weight. This does what the deficit counter does in DRR: a flow
   that sent much waits longer for its next turn, and no other flow pays for it.
-- A popular flow's turns are close together, so it need not wait for a round to pass. That makes for lower delays than
+- A popular flow's turns are close together, so it need not wait for a round to pass. That makes for lower latency than
   with DRR in most cases, above all for flows with one message at a time.
 - A flow that becomes active waits for a part of its usual interval, so that popular flows go before it. It saves
   nothing up while idle. What it owes stays, unless no flow was active in between.

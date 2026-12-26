@@ -6,9 +6,9 @@
 - `AllMessages` can be made without naming its scheduler with GCC 11 too.
 - Limits that are not given are now half of the highest count, a quarter and so on, and there are 20 buckets, where
   there were 10. Before, each bucket had about half of the counts left. The most popular flows are told apart better,
-  so their data is fresher.
+  so their latency is lower.
 - `quotepress_simulation` can take how much each flow changes and trades from a file.
-- `quotepress_simulation` shows ages as p50, p99 and p99.9 instead of means.
+- `quotepress_simulation` shows latencies as p50, p99 and p99.9 instead of means.
 - An example, `examples/prices.cpp`.
 - The readme is shorter, and the rest of it is in `docs`.
 

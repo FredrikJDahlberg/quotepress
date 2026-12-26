@@ -224,19 +224,19 @@ can carry over IPv4. `AllMessages` has one room for all flows; without `perKey`,
 | `DrrScheduler` | DRR | Flows that stay active, by bytes, within a fixed bound | Flows with several messages in their queue |
 | `FixedDrrScheduler` | DRR | As `DrrScheduler` | The same, when the largest cost is known: faster |
 | `ExactDrrScheduler` | DRR with the published rule | As `DrrScheduler` | `AllMessages`, best with 16 `rounds` |
-| `WheelScheduler` | Virtual time for each flow | Flows, by bytes | Flows with one message at a time, or low delays for popular flows |
+| `WheelScheduler` | Virtual time for each flow | Flows, by bytes | Flows with one message at a time, or a low latency for popular flows |
 | `RoundRobin` | Round robin, without quantums | Flows, by messages | Flows that are too seldom counted to tell apart, with messages of similar sizes |
 | `TwoClassScheduler` | DRR between two classes | Two classes, by bytes | Some flows to weight, and many others that change all the time but are seldom counted |
 
 - With `DrrScheduler`, a flow with a single message at a time sends at most once for each round. It is still favored, as
   less popular flows, which are in debt for longer, miss rounds, but by no more than about `rounds` times.
-- Its last argument, `rounds`, is 16 by default. More make for smaller quantums, so for shorter bursts and lower delays,
+- Its last argument, `rounds`, is 16 by default. More make for smaller quantums, so for shorter bursts and lower latency,
   but more flows in debt to pass over.
 
 ## Results
 
-**The data of popular instruments stays fresh when there is more to send than the output can take.** How old it is when
-they trade, at the 99th percentile, in a simulated market with only the latest update of each instrument kept:
+**Popular instruments have a low latency even when there is more to send than the output can take.** At the 99th
+percentile, in a simulated market with only the latest update of each instrument kept:
 
 | | Plain conflation | quotepress |
 |---|---|---|
@@ -245,14 +245,15 @@ they trade, at the 99th percentile, in a simulated market with only the latest u
 | Twice what can be sent | 286 | **18** |
 | Four times what can be sent | 1,089 | **31** |
 
-The unit is the time that one message takes, so at 100,000 messages a second, 100 is 1 ms. Plain conflation sends first
-come, first served; quotepress is `WheelScheduler` with its default settings, at the same bandwidth. More of the popular
-instruments' updates get through as well: 97 % instead of 76 % with bursts, and 63 % instead of 4.2 % at twice what can
-be sent.
+Latency is here for how long an update has been waiting to be sent when its instrument trades, and 0 if none is. It is
+what the scheduler decides, and has no network in it. The unit is the time that one message takes, so at 100,000
+messages a second, 100 is 1 ms. Plain conflation sends first come, first served; quotepress is `WheelScheduler` with its
+default settings, at the same bandwidth. More of the popular instruments' updates get through as well: 97 % instead of
+76 % with bursts, and 63 % instead of 4.2 % at twice what can be sent.
 
 The market is made up, and very concentrated: ten of 2,000 instruments have 85 % of the trades. Where trading is more
-spread out, the gain is smaller. The others pay for it: when there is steadily more than can be sent, their data is
-older than with plain conflation. When nothing has to wait, there is no difference. See [the
+spread out, the gain is smaller. The others pay for it: when there is steadily more than can be sent, their latency
+is higher than with plain conflation. When nothing has to wait, there is no difference. See [the
 simulations](docs/simulations.md), which can also be run [with your own
 market](docs/simulations.md#a-market-that-was-measured).
 
