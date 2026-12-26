@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -54,6 +55,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
                                const std::uint32_t rounds = RULE == DrrRule::COVERED ? 1 : 16) :
       m_popularity(keyCount, settings),
       m_slots(keyCount),
+      m_line(std::bit_ceil(2 * std::max<std::size_t>(keyCount, 1))),
       m_rounds(rounds)
     {
         if (rounds == 0)
@@ -81,8 +83,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
         ++m_waiting;
         if (key == m_turn && maySend(slot))
         {
-            insertLast(key);
-            m_first = key;
+            insertFirst(key);
             return true;
         }
         if constexpr (RULE == DrrRule::COVERED)
@@ -144,16 +145,19 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
             m_turn = NONE;
             return std::nullopt;
         }
-        if (m_first != m_turn)
+        Key first = skipHoles();
+        if (first != m_turn)
         {
-            startTurn();
+            startTurn(first);
         }
-        while (!maySend(m_slots[m_first]))
+        while (!maySend(m_slots[first]))
         {
-            m_first = m_slots[m_first].next; // the list is a ring, so this makes it the last
-            startTurn();
+            ++m_head;
+            insertLast(first);
+            first = skipHoles();
+            startTurn(first);
         }
-        m_front = m_first;
+        m_front = first;
         return m_front;
     }
 
@@ -249,9 +253,8 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
 
     struct Slot
     {
-        double deficit = 0.0; // the deficit counter: what it may still send; below 0 what it owes
-        Key previous = NONE;  // on the active list, a ring: that of the first is the last
-        Key next = NONE;
+        double deficit = 0.0;     // the deficit counter: what it may still send; below 0 what it owes
+        std::uint32_t at = 0;     // its place in the line, if it waits
         std::uint32_t period = 0; // that the deficit is from
         std::uint16_t range = 0;  // of its count in the Popularity
         bool isWaiting = false;
@@ -270,38 +273,71 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
         }
     }
 
-    void startTurn()
+    void startTurn(const Key first)
     {
-        m_turn = m_first;
-        m_slots[m_first].deficit += quantumOf(m_first);
+        m_turn = first;
+        m_slots[first].deficit += quantumOf(first);
+    }
+
+    [[nodiscard]] Key& lineAt(const std::uint32_t place)
+    {
+        return m_line[place & (m_line.size() - 1)];
+    }
+
+    /** The first flow that waits; at least one must. Those that were unscheduled have left holes. */
+    [[nodiscard]] Key skipHoles()
+    {
+        while (true)
+        {
+            const Key key = lineAt(m_head);
+            if (m_slots[key].isWaiting && m_slots[key].at == m_head)
+            {
+                return key;
+            }
+            ++m_head;
+        }
     }
 
     void insertLast(const Key key)
     {
-        auto& slot = m_slots[key];
-        if (m_first == NONE)
+        makeRoom();
+        m_slots[key].at = m_tail;
+        lineAt(m_tail++) = key;
+    }
+
+    void insertFirst(const Key key)
+    {
+        makeRoom();
+        m_slots[key].at = --m_head;
+        lineAt(m_head) = key;
+    }
+
+    /**
+     * Closes the holes when the line is full. That takes as long as the line is, but at most half of the line is flows
+     * that wait, so at least as many can be added before the next time as there are flows.
+     */
+    void makeRoom()
+    {
+        if (m_tail - m_head < m_line.size())
         {
-            slot.previous = slot.next = m_first = key;
             return;
         }
-        const Key last = m_slots[m_first].previous;
-        slot.previous = last;
-        slot.next = m_first;
-        m_slots[last].next = key;
-        m_slots[m_first].previous = key;
+        std::uint32_t to = m_head;
+        for (std::uint32_t from = m_head; from != m_tail; ++from)
+        {
+            const Key key = lineAt(from);
+            if (m_slots[key].at == from && m_slots[key].isWaiting)
+            {
+                m_slots[key].at = to;
+                lineAt(to++) = key;
+            }
+        }
+        m_tail = to;
     }
 
     void remove(const Key key)
     {
-        const auto& slot = m_slots[key];
-        if (slot.next == key)
-        {
-            m_first = NONE;
-            return;
-        }
-        m_slots[slot.previous].next = slot.next;
-        m_slots[slot.next].previous = slot.previous;
-        m_first = key == m_first ? slot.next : m_first;
+        m_head += m_slots[key].at == m_head ? 1 : 0;
     }
 
     void leave(const Key key)
@@ -341,13 +377,15 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
 
     Popularity m_popularity;
     std::vector<Slot> m_slots;
+    std::vector<Key> m_line;        // the active list, circular, with holes; its size is a power of 2
+    std::uint32_t m_head = 0;       // of the line; places are counted on and on, and wrap around
+    std::uint32_t m_tail = 0;       // after the last
     std::vector<double> m_quantums; // of a flow of the bucket, in units of the largest cost
     double m_rounds;
     std::uint32_t m_rescales = 0; // of the Popularity, that the ranges are from
     double m_largest = 1.0;       // cost so far
     std::size_t m_waiting = 0;
     std::uint32_t m_period = 1; // of having something waiting
-    Key m_first = NONE;         // of the active list
     Key m_turn = NONE;          // whose turn has started
     Key m_front = 0;
 };

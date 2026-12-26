@@ -620,31 +620,35 @@ These are synthetic flows, not recorded ones. Try it on your own before relying 
 
 | Flows | Buckets | Send, `WheelScheduler` | Send, `DrrScheduler` | Schedule a flow that waits | Count | Rebalance |
 |---|---|---|---|---|---|---|
-| 1,000 | 2 | 35 ns | 31 ns | 2.2 ns | 8 ns | 4.1 µs |
-| 1,000 | 10 | 35 ns | 11 ns | 2.2 ns | 8 ns | 4.3 µs |
-| 1,000 | 20 | 35 ns | 11 ns | 2.2 ns | 8 ns | 4.4 µs |
-| 10,000 | 2 | 41 ns | 56 ns | 2.2 ns | 7 ns | 4.1 µs |
-| 10,000 | 10 | 39 ns | 19 ns | 2.2 ns | 6 ns | 4.3 µs |
-| 10,000 | 20 | 40 ns | 19 ns | 2.2 ns | 6 ns | 4.4 µs |
-| 100,000 | 2 | 47 ns | 80 ns | 2.3 ns | 6 ns | 4.2 µs |
-| 100,000 | 10 | 48 ns | 23 ns | 2.2 ns | 6 ns | 4.3 µs |
-| 100,000 | 20 | 46 ns | 22 ns | 2.2 ns | 6 ns | 4.4 µs |
-| 1,000,000 | 2 | 154 ns | 379 ns | 5.2 ns | 19 ns | 4.1 µs |
-| 1,000,000 | 10 | 119 ns | 111 ns | 5.2 ns | 20 ns | 4.3 µs |
-| 1,000,000 | 20 | 118 ns | 114 ns | 5.3 ns | 21 ns | 4.4 µs |
+| 1,000 | 2 | 34 ns | 21 ns | 2.0 ns | 8 ns | 4.0 µs |
+| 1,000 | 10 | 34 ns | 11 ns | 2.0 ns | 8 ns | 4.2 µs |
+| 1,000 | 20 | 34 ns | 11 ns | 2.0 ns | 8 ns | 4.3 µs |
+| 10,000 | 2 | 40 ns | 26 ns | 2.0 ns | 6 ns | 4.0 µs |
+| 10,000 | 10 | 40 ns | 17 ns | 2.0 ns | 6 ns | 4.2 µs |
+| 10,000 | 20 | 39 ns | 17 ns | 2.0 ns | 6 ns | 4.3 µs |
+| 100,000 | 2 | 43 ns | 29 ns | 2.1 ns | 6 ns | 4.1 µs |
+| 100,000 | 10 | 43 ns | 16 ns | 2.1 ns | 6 ns | 4.2 µs |
+| 100,000 | 20 | 44 ns | 17 ns | 2.1 ns | 6 ns | 4.3 µs |
+| 1,000,000 | 2 | 136 ns | 94 ns | 5.6 ns | 19 ns | 4.1 µs |
+| 1,000,000 | 10 | 104 ns | 31 ns | 5.7 ns | 22 ns | 4.3 µs |
+| 1,000,000 | 20 | 104 ns | 30 ns | 5.6 ns | 21 ns | 4.3 µs |
 
 A send is a `poll` of one flow that has more to send, without making a message. The flows are in random order, and the
 time is taken after three sends per flow. The wheel takes time because it moves flows between its levels, and varies
 with memory more than with buckets. DRR passes over flows that are in debt, so its time depends on the weights and on
 `rounds`: about eight for each send with 2 buckets here, and one or two with 10. With 1 round it goes past few.
 
+In `DrrScheduler`, a flow that is unscheduled leaves a hole in the active list. If at least as many are unscheduled as
+there are flows before the list has gone round, one `schedule` has to close the holes. That took 3 µs with 1,000 flows,
+0.12 ms with 60,000 and 6 ms with 1,000,000, when nearly all waited. Without `unschedule` there are no holes.
+
 The same with a message, of a quarter of the largest size up to all of it, for 10,000 flows. `LatestMessages` has a
 `WheelScheduler` here and `AllMessages` a `DrrScheduler`, their defaults, which is part of the difference:
 
 | Largest | `WheelScheduler`, written once into the output | `LatestMessages`, copied in and out | `AllMessages`, copied in and out |
 |---|---|---|---|
-| 64 bytes | 41 ns | 76 ns | 52 ns |
-| 1,100 bytes | 46 ns | 105 ns | 75 ns |
+| 64 bytes | 41 ns | 78 ns | 48 ns |
+| 1,100 bytes | 45 ns | 90 ns | 68 ns |
 
 ## Build
 

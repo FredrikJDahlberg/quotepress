@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <list>
+#include <optional>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -203,6 +205,108 @@ TEST_P(WithRounds, SendsEveryKeyThatWaitsOnce)
             ASSERT_FALSE(scheduler.isWaiting(*front));
         }
         ASSERT_EQ(scheduler.waiting(), waiting.size());
+    }
+}
+
+// Those that are unscheduled leave holes in the line, which are closed when it is full. With equal weights and a
+// message for each turn, the flows are sent in the order that they were scheduled. Only one that was the last to send,
+// and is first again already, has had its turn and goes behind the others.
+TEST(DrrScheduler, KeepsTheOrderHoweverManyAreUnscheduled)
+{
+    for (const Key keys : { 1u, 2u, 3u, 7u, 8u, 100u })
+    {
+        std::mt19937 random(keys);
+        DrrScheduler scheduler(keys, {}, 1);
+        std::list<Key> expected;
+        std::optional<Key> last; // to send
+        for (int i = 0; i < 50'000; ++i)
+        {
+            const Key key = random() % keys;
+            const auto what = random() % 20;
+            if (what < 10)
+            {
+                const bool isNew = std::ranges::find(expected, key) == expected.end();
+                ASSERT_EQ(scheduler.schedule(key), isNew);
+                if (isNew)
+                {
+                    expected.push_back(key);
+                }
+            }
+            else if (what < 19)
+            {
+                const bool waited = std::erase(expected, key) == 1;
+                ASSERT_EQ(scheduler.unschedule(key), waited);
+                if (waited && key == last)
+                {
+                    last.reset();
+                }
+            }
+            else if (!expected.empty())
+            {
+                if (expected.front() == last)
+                {
+                    expected.splice(expected.end(), expected, expected.begin());
+                }
+                last = expected.front();
+                ASSERT_EQ(scheduler.front(), last);
+                scheduler.pop();
+                expected.pop_front();
+            }
+            ASSERT_EQ(scheduler.waiting(), expected.size());
+        }
+    }
+}
+
+// The first flow is never sent, so that the holes are behind it, and cannot be skipped.
+TEST(DrrScheduler, ClosesTheHolesBehindAFlowThatStaysFirst)
+{
+    constexpr Key KEYS = 5;
+    DrrScheduler scheduler(KEYS, {}, 1);
+    scheduler.schedule(0);
+    scheduler.schedule(1);
+    for (int i = 0; i < 1'000; ++i)
+    {
+        const Key key = 2 + static_cast<Key>(i) % 3;
+        ASSERT_TRUE(scheduler.schedule(key));
+        ASSERT_TRUE(scheduler.unschedule(key));
+    }
+    scheduler.schedule(4);
+    for (const Key key : { 0u, 1u, 4u })
+    {
+        ASSERT_EQ(scheduler.front(), key);
+        scheduler.pop();
+    }
+    EXPECT_EQ(scheduler.front(), std::nullopt);
+}
+
+// A flow whose turn goes on is put first, also when the line is full of holes.
+TEST(DrrScheduler, ATurnGoesOnWhenTheLineIsFull)
+{
+    constexpr Key KEYS = 4;
+    for (int holes = 0; holes < 20; ++holes)
+    {
+        DrrScheduler scheduler(KEYS, {}, 1);
+        scheduler.schedule(0);
+        ASSERT_EQ(scheduler.front(), 0u);
+        scheduler.pop(4.0); // so that a quantum pays for four messages of 1
+        scheduler.schedule(1);
+        scheduler.schedule(2);
+        ASSERT_EQ(scheduler.front(), 1u);
+        scheduler.pop(1.0);
+        for (int i = 0; i < holes; ++i)
+        {
+            scheduler.schedule(3);
+            scheduler.unschedule(3);
+        }
+        scheduler.schedule(0); // at the end, where it must not be overwritten
+        scheduler.schedule(1);
+        ASSERT_EQ(scheduler.front(), 1u) << holes;
+        scheduler.pop(4.0);
+        ASSERT_EQ(scheduler.front(), 2u) << holes;
+        scheduler.pop(4.0);
+        ASSERT_EQ(scheduler.front(), 0u) << holes;
+        scheduler.pop(4.0);
+        ASSERT_EQ(scheduler.front(), std::nullopt) << holes;
     }
 }
 
