@@ -22,7 +22,6 @@
 
 #include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/Market.hpp"
-#include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace {
@@ -64,6 +63,16 @@ double sizeFrom(Random& random)
     return random.uniform() < 0.5 ? SMALL : LARGE;
 }
 
+/** For a scheduler that has to know what the next message of a key costs. */
+template<typename AnyScheduler>
+void announce(AnyScheduler& scheduler, const Key key, const std::deque<Queued>& queue)
+{
+    if constexpr (requires { scheduler.announce(key, 0.0); })
+    {
+        scheduler.announce(key, queue.empty() ? 0.0 : queue.front().size);
+    }
+}
+
 /** Sends the first message of the key whose turn it is, and gives its key and when it came. */
 template<typename AnyScheduler>
 std::pair<Key, Queued> sendNext(AnyScheduler& scheduler, std::vector<std::deque<Queued>>& queues)
@@ -71,6 +80,7 @@ std::pair<Key, Queued> sendNext(AnyScheduler& scheduler, std::vector<std::deque<
     const Key key = *scheduler.front();
     const Queued message = queues[key].front();
     queues[key].pop_front();
+    announce(scheduler, key, queues[key]);
     scheduler.pop(message.size);
     if (!queues[key].empty())
     {
@@ -117,6 +127,7 @@ void showShares(const char* const name, const std::uint64_t seed, const Key othe
     for (Key key = 0; key < waiting; ++key)
     {
         queues[key].assign(2, { 0.0, key % 2 == 0 ? SMALL : LARGE });
+        announce(scheduler, key, queues[key]);
         scheduler.schedule(key);
     }
     std::vector<double> bytes(waiting, 0.0);
@@ -158,6 +169,7 @@ void showIsolation(const char* const name, const std::uint64_t seed, const Key o
             continue;
         }
         queues[key].assign(2, { 0.0, sizeFrom(random) });
+        announce(scheduler, key, queues[key]);
         scheduler.schedule(key);
     }
     std::vector<double> delays;
@@ -169,6 +181,7 @@ void showIsolation(const char* const name, const std::uint64_t seed, const Key o
             const auto [time, key] = arrivals.top();
             arrivals.pop();
             queues[key].push_back({ time, sizeFrom(random) });
+            announce(scheduler, key, queues[key]);
             scheduler.schedule(key);
             arrivals.emplace(time + random.interval(0.8 * ideal[key] / AVERAGE), key);
         }
@@ -212,6 +225,7 @@ void showMarket(const char* const name, const std::uint64_t seed, const double l
     };
     const auto add = [&](const Key key, const double time) {
         queues[key].push_back({ time * AVERAGE, sizeFrom(random) });
+        announce(scheduler, key, queues[key]);
         scheduler.schedule(key);
     };
     while (now < DURATION)
@@ -260,13 +274,16 @@ void showMarket(const char* const name, const std::uint64_t seed, const double l
 template<typename Show>
 void forEach(Show&& show)
 {
-    show("round robin", Scheduler(KEYS, { .buckets = 1 }));
-    show("buckets", Scheduler(KEYS));
+    show("round robin", FirstCome(KEYS));
     show("wheel", WheelScheduler(KEYS));
     show("DRR, 1 round", DrrScheduler(KEYS, {}, 1));
     show("DRR, 4 rounds", DrrScheduler(KEYS, {}, 4));
     show("DRR, 16 rounds", DrrScheduler(KEYS, {}, 16));
     show("DRR, 64 rounds", DrrScheduler(KEYS, {}, 64));
+    show("exact, 1 round", ExactDrrScheduler(KEYS, {}, 1));
+    show("exact, 4 rounds", ExactDrrScheduler(KEYS, {}, 4));
+    show("exact, 16 rounds", ExactDrrScheduler(KEYS, {}, 16));
+    show("exact, 64 rounds", ExactDrrScheduler(KEYS, {}, 64));
 }
 
 } // namespace

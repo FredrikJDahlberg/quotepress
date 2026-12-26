@@ -14,7 +14,6 @@
 
 #include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/RoundRobin.hpp"
-#include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/TwoClassScheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
@@ -25,7 +24,7 @@ template<typename AnyScheduler>
 class Polled : public testing::Test
 {};
 
-using Schedulers = testing::Types<Scheduler, WheelScheduler, DrrScheduler>;
+using Schedulers = testing::Types<WheelScheduler, DrrScheduler>;
 TYPED_TEST_SUITE(Polled, Schedulers);
 
 TYPED_TEST(Polled, SendsNoMoreThanAsked)
@@ -389,7 +388,7 @@ class Callback : public testing::Test
     }
 };
 
-using AllSchedulers = testing::Types<Scheduler, WheelScheduler, DrrScheduler, RoundRobin, TwoClassScheduler<>>;
+using AllSchedulers = testing::Types<WheelScheduler, DrrScheduler, RoundRobin, TwoClassScheduler<>>;
 TYPED_TEST_SUITE(Callback, AllSchedulers);
 
 TYPED_TEST(Callback, WhatIsScheduledAfterUnschedulingIsKept)

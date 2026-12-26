@@ -16,7 +16,10 @@
 namespace org::limitless::quotepress {
 
 /**
- * Like Scheduler, but each flow has a turn of its own and pays for what it sends itself: a flow that sends a large
+ * Decides which flow sends next when there is more to send than there is bandwidth for. It knows nothing of messages:
+ * the application says which flows have something to send, and is asked for it when it is their turn.
+ *
+ * Each flow has a turn of its own and pays for what it sends itself: a flow that sends a large
  * message waits longer for its next, and no other does. The buckets of the Popularity only give the flows their
  * weights.
  *

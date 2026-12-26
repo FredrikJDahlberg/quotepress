@@ -1,6 +1,6 @@
-// Compares Scheduler and WheelScheduler for order books. A book has ten price levels and keeps track of those that have
-// changed since it was last sent; a message has all of them. So the longer a book waits, the larger its message, but
-// the fewer bytes each change takes.
+// Compares WheelScheduler and DrrScheduler for order books. A book has ten price levels and keeps track of those that
+// have changed since it was last sent; a message has all of them. So the longer a book waits, the larger its message,
+// but the fewer bytes each change takes.
 //
 // Time is counted in what an average update takes if it is sent by itself: 1 is 80 bytes. The load is that of all
 // updates if none were merged. For the ages, see Simulation.cpp. "Bytes" is what was sent, for each level that had
@@ -14,8 +14,8 @@
 #include <string>
 #include <vector>
 
+#include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/Market.hpp"
-#include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace {
@@ -168,14 +168,14 @@ int main(const int argumentCount, const char* const* const arguments)
                 std::printf("%-8s %-26s %9.1f %9.0f %13.0f %7.1f\n", load < 1.0 ? "bursts" : text, name,
                             outcome.meanAge, outcome.age99, outcome.longestWait, outcome.bytesPerLevel);
             };
-            show("plain conflation", false, Scheduler(KEYS, { .buckets = 1 }));
-            show("buckets, by update", false, Scheduler(KEYS, limits));
-            show("buckets, by size", true, Scheduler(KEYS, limits));
-            show("root, by update", false, Scheduler(KEYS, byRoot));
-            show("root, by size", true, Scheduler(KEYS, byRoot));
+            show("plain conflation", false, FirstCome(KEYS));
+            show("DRR, by update", false, DrrScheduler(KEYS, limits));
+            show("DRR, by size", true, DrrScheduler(KEYS, limits));
+            show("root, by update", false, WheelScheduler(KEYS, byRoot));
+            show("root, by size", true, WheelScheduler(KEYS, byRoot));
             show("wheel, by update", false, WheelScheduler(KEYS, limits));
             show("wheel, by size", true, WheelScheduler(KEYS, limits));
-            show("buckets, 10, by size", true, Scheduler(KEYS));
+            show("DRR, 10, by size", true, DrrScheduler(KEYS));
             show("wheel, 10, by size", true, WheelScheduler(KEYS));
         }
     }

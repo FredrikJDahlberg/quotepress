@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "org/limitless/quotepress/Message.hpp"
-#include "org/limitless/quotepress/Scheduler.hpp"
+#include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace org::limitless::quotepress {
 
@@ -23,11 +23,15 @@ namespace org::limitless::quotepress {
  * Each flow has a place for its bytes, allocated when this is made. A message is copied into it, so an application that
  * can make its messages when it is their turn, from data that it has, does better with a scheduler alone.
  *
- * @tparam AnyScheduler Scheduler or WheelScheduler
+ * @tparam AnyScheduler WheelScheduler or DrrScheduler
  */
-template<typename AnyScheduler = Scheduler>
+template<typename AnyScheduler = WheelScheduler>
 class LatestMessages
 {
+    static_assert(
+        !requires(AnyScheduler scheduler) { scheduler.announce(0, 1.0); },
+        "this scheduler must be told what messages cost before they are sent: use AllMessages");
+
   public:
     /**
      * It asks for keyCount * largest bytes, rounded up to 64 for each flow. Most systems provide them only as they are

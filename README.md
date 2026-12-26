@@ -3,7 +3,7 @@
 # quotepress
 
 Decides which flow sends next when there is more to send than there is bandwidth for: deficit round robin (DRR) with
-weights that follow how popular the flows are, and two schedulers that use virtual time instead of rounds. Popular flows
+weights that follow how popular the flows are, and a scheduler that uses virtual time instead of rounds. Popular flows
 get more of the bandwidth, and no flow is starved. A flow is whatever has messages of its own: an instrument, an
 account, a sensor. What makes one popular is up to the application.
 
@@ -34,18 +34,18 @@ The scheduler knows only flows, never messages, so it cannot merge or drop any. 
 active, and is called when it is a flow's turn. It then makes the message from its latest data, and writes it straight
 into the output.
 
-There are three methods. All share the bandwidth in proportion to the same weights, and differ in how they choose who
+There are two methods. Both share the bandwidth in proportion to the same weights, and differ in how they choose who
 sends next:
 
-| | `DrrScheduler` | `WheelScheduler` | `Scheduler` |
-|---|---|---|---|
-| Method | Deficit round robin | Virtual time for each flow | Virtual time for each bucket of flows, round robin in it |
-| Sends next | The next flow on the active list that is not in debt | The flow with the earliest turn | The next flow of the bucket with the earliest turn |
-| A message | Lowers the flow's deficit counter | Moves the flow's own turn on | Moves the turn of the whole bucket on |
-| Fair between flows | Yes, by bytes | Yes, by bytes | No, only between buckets |
-| Popular flows | Send in bursts, of up to a quantum for each round | Are spread out evenly | Share their bucket's turns, one message each |
+| | `DrrScheduler` | `WheelScheduler` |
+|---|---|---|
+| Method | Deficit round robin | Virtual time for each flow |
+| Sends next | The next flow on the active list that is not in debt | The flow with the earliest turn |
+| A message | Lowers the flow's deficit counter | Moves the flow's own turn on |
+| Popular flows | Send in bursts, of up to a quantum for each round | Are spread out evenly |
 
-`RoundRobin` and `TwoClassScheduler` are made of these: see [Which scheduler](#which-scheduler).
+Both are fair between flows, by bytes. `RoundRobin` and `TwoClassScheduler` are for special cases: see [Which
+scheduler](#which-scheduler).
 
 ### Deficit round robin
 
@@ -63,6 +63,11 @@ It differs from DRR as [published](#references) in these ways:
 - **Quantums can be smaller than a message.** The least popular flow's is the largest cost so far / `rounds`, which is
   16 by default. That makes for shorter bursts of the popular flows, but a flow in debt is passed over, so the work for
   a message is not O(1), as it is in DRR with quantums of at least the largest message.
+
+`ExactDrrScheduler` follows the published rule instead: a flow sends only while its deficit counter covers the next
+message, keeps the rest for its next turn, and loses it when its queue empties. It has to know what a message costs
+before it is sent, so it is for `AllMessages`, with a callback that returns the size. Its quantums cover any message, as
+published, unless it is given more `rounds`. A test finds that it sends in the same order as the algorithm of the paper.
 
 ### Weights
 
@@ -92,19 +97,8 @@ queueing.
   up while idle. What it owes stays, unless no flow was active in between.
 - The turns are in a hierarchical timing wheel, as [Varghese and Lauck](#references) published it for timers. Here it
   holds virtual time, and goes straight to the next turn instead of ticking through the empty ones. Flows are never
-  sorted, so the work for a message does not grow with their number, but it is more than with the others in many cases:
+  sorted, so the work for a message does not grow with their number, but it is more than with DRR in many cases:
   see [Cost](#cost).
-
-### Virtual time for each bucket
-
-`Scheduler` is not DRR either. It is weighted fair queueing, but between the buckets and not between the flows.
-
-- Each bucket has a turn in virtual time. The bucket with the earliest sends next, and its turn moves on by cost / share.
-  There are at most 64 buckets, so finding the earliest takes little time however many flows there are.
-- Each bucket has an active list of its own, and its flows take turns, one message each, whatever the size.
-- A flow does not pay for what it sends: its bucket does. While nearly all flows are active, each gets about its share.
-  If few are, those few get all that their bucket has.
-- An idle bucket saves nothing up, and owes nothing for sending while no other was active.
 
 ### Using one
 
@@ -173,11 +167,12 @@ With a scheduler alone, a callback may `schedule`, `unschedule` and `count` any 
 - A message must fit an empty packet, or its flow holds up the others. If there is more to send than that, send what
   fits and `schedule` it again.
 
-The other two have a scheduler inside, `DrrScheduler` in `AllMessages` and `Scheduler` in `LatestMessages` unless
+The other two have a scheduler inside, `DrrScheduler` in `AllMessages` and `WheelScheduler` in `LatestMessages` unless
 another is given:
 
 ```cpp
 AllMessages events(keyCount, 1'100, { .messages = 100'000, .perKey = 10'000 }); // the largest size; the room
+AllMessages<ExactDrrScheduler> exact(keyCount, 1'100, { .messages = 100'000 }, {}, 16); // settings; the rounds
 
 if (!events.offer(key, bytes))
 {
@@ -200,13 +195,11 @@ can carry over IPv4. `AllMessages` has one room for all flows; without `perKey`,
 | | Method | Fair between | Suits |
 |---|---|---|---|
 | `DrrScheduler` | DRR | Flows that stay active, by bytes, within a fixed bound | Flows with several messages in their queue |
+| `ExactDrrScheduler` | DRR with the published rule | As `DrrScheduler` | `AllMessages`, best with 16 `rounds` |
 | `WheelScheduler` | Virtual time for each flow | Flows, by bytes | Flows with one message at a time, or low delays for popular flows |
-| `Scheduler` | Virtual time for each bucket, round robin in it | Buckets only | When nearly all flows are active, and messages are of similar sizes |
 | `RoundRobin` | Round robin, without quantums | Flows, by messages | Flows that are too seldom counted to tell apart, with messages of similar sizes |
 | `TwoClassScheduler` | DRR between two classes | Two classes, by bytes | Some flows to weight, and many others that change all the time but are seldom counted |
 
-- With `Scheduler`, the share of a bucket goes to those of its flows that are active. **If only a few unpopular flows
-  are busy, each can get far more than a popular one**, and the queues of the popular flows then grow without end.
 - With `DrrScheduler`, a flow with a single message at a time sends at most once for each round. It is still favored, as
   less popular flows, which are in debt for longer, miss rounds, but by no more than about `rounds` times.
 - Its last argument, `rounds`, is 16 by default. More make for smaller quantums, so for shorter bursts and lower delays,
@@ -233,7 +226,7 @@ scheduler.count(key); // of those that take turns, one that waits then goes befo
 ### Bandwidth
 
 - Shares are of what the callback returns: of bytes if it returns the size, as `fill` does, or of messages if it returns
-  1. Within a bucket of `Scheduler`, flows take turns by message either way.
+  1.
 - `OutputLimit` keeps the output queue short, so that what is not yet sent can still be replaced. It is for an output
   that reports what it has finished, and finds its length by itself, in bytes.
 - `RateLimit` is for an output that does not hold the sender back, such as multicast, or an agreed rate. The time is
@@ -287,18 +280,18 @@ counted, such as at night.
 |---|---|---|
 | `limits` | none | The counts from which buckets 1, 2 and so on start; rounded to within about 6 % |
 | `buckets` | 10 | 1 to 64, if no limits are given |
-| `reserve` | 0.1 | A waiting flow is sent within about flows / reserve sends if costs are equal; two to three times that while many flows change bucket |
+| `reserve` | 0.1 | A waiting flow is sent within about flows / reserve sends if costs are equal; with `WheelScheduler`, up to 1.5 times that while the counts change |
 | `exponent` | 1 | 1 shares by count, 0 treats all flows alike. 0.5 gives the freshest data on average, but merges more of the popular flows' |
 | `growth` | 0.1 | A rebalance is due when counts have grown by this share |
 | `historyPerKey` | 100 | Counts are halved when they average more than this |
 
 ## Simulation
 
-Both simulations are of market data: the flows are instruments, and trades make them popular.
+The simulations are of market data: the flows are instruments, and trades make them popular.
 
-`quotepress_simulation [seed]` compares ways of sharing the sends over 2,000 flows, with made-up updates and trades.
-Half of the updates follow the trades and half are spread evenly. Time is counted in sends, and the load is updates per
-send. Each cell has, for seed 1:
+`quotepress_simulation [seed]` compares ways of weighting, with `WheelScheduler`, over 2,000 flows, with made-up updates
+and trades. Half of the updates follow the trades and half are spread evenly. Time is counted in sends, and the load is
+updates per send. Each cell has, for seed 1:
 
 1. how many of the dominant flows' updates were merged into newer ones,
 2. the mean age: for how long receivers had lacked a newer update of a flow at the moment it traded,
@@ -309,36 +302,36 @@ One flow has 90 % of the trades:
 | | Load 1.2 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
 | Plain conflation | 49 % / 1.3 / 17 | 99 % / 74 / 250 | 100 % / 518 / 1,137 | 29 % / 193 / 2,000 |
-| **By count, limits 10 and 100** | 26 % / 1.7 / 517 | 41 % / 54 / 3,224 | 65 % / 144 / 6,601 | 8 % / 4.1 / 2,602 |
-| By count, 10 buckets | 27 % / 1.3 / 694 | 42 % / 41 / 4,167 | 65 % / 112 / 7,928 | 9 % / 3.0 / 2,757 |
-| By count, limits from a past day | 27 % / 1.2 / 705 | 42 % / 39 / 4,205 | 66 % / 113 / 7,945 | 9 % / 3.0 / 2,753 |
-| Square root, limits 10 and 100 | 52 % / 2.6 / 56 | 96 % / 15 / 502 | 98 % / 41 / 1,328 | 26 % / 4.9 / 2,177 |
-| Square root, 10 buckets | 53 % / 2.5 / 36 | 96 % / 14 / 526 | 98 % / 33 / 2,369 | 26 % / 4.4 / 2,256 |
+| **By count, limits 10 and 100** | 26 % / 2.0 / 858 | 49 % / 41 / 3,433 | 72 % / 104 / 4,936 | 8 % / 8.3 / 2,590 |
+| By count, 10 buckets | 25 % / 1.7 / 1,092 | 44 % / 42 / 4,640 | 66 % / 104 / 7,972 | 7 % / 5.4 / 2,694 |
+| By count, limits from a past day | 29 % / 1.2 / 1,112 | 61 % / 27 / 4,509 | 78 % / 82 / 8,037 | 14 % / 5.4 / 2,688 |
+| Square root, limits 10 and 100 | 36 % / 0.8 / 164 | 90 % / 8.8 / 789 | 98 % / 43 / 1,803 | 24 % / 7.9 / 2,083 |
+| Square root, 10 buckets | 35 % / 0.8 / 236 | 88 % / 7.7 / 997 | 97 % / 37 / 2,048 | 23 % / 6.6 / 2,162 |
 
 Ten flows have 85 %:
 
 | | Load 1.2 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
 | Plain conflation | 40 % / 2.4 / 41 | 96 % / 115 / 348 | 100 % / 525 / 1,166 | 24 % / 180 / 2,000 |
-| **By count, limits 10 and 100** | 11 % / 9.5 / 1,166 | 30 % / 116 / 5,095 | 64 % / 216 / 7,163 | 2 % / 6.7 / 2,700 |
-| By count, 10 buckets | 12 % / 8.3 / 1,989 | 31 % / 94 / 6,861 | 64 % / 177 / 9,656 | 2 % / 4.8 / 2,892 |
-| By count, limits from a past day | 12 % / 7.3 / 1,962 | 31 % / 94 / 6,833 | 64 % / 179 / 9,735 | 2 % / 4.5 / 2,884 |
-| Square root, limits 10 and 100 | 43 % / 4.0 / 84 | 89 % / 41 / 589 | 94 % / 86 / 1,512 | 16 % / 8.1 / 2,327 |
-| Square root, 10 buckets | 43 % / 4.3 / 101 | 89 % / 37 / 950 | 95 % / 74 / 2,454 | 16 % / 7.6 / 2,518 |
+| **By count, limits 10 and 100** | 17 % / 7.4 / 1,457 | 44 % / 68 / 3,840 | 68 % / 167 / 5,798 | 4 % / 10 / 2,616 |
+| By count, 10 buckets | 14 % / 7.1 / 2,025 | 39 % / 69 / 5,861 | 66 % / 160 / 8,838 | 3 % / 7.8 / 2,748 |
+| By count, limits from a past day | 13 % / 6.8 / 2,029 | 38 % / 75 / 5,795 | 65 % / 167 / 8,869 | 3 % / 8.5 / 2,762 |
+| Square root, limits 10 and 100 | 34 % / 2.0 / 365 | 81 % / 30 / 1,284 | 94 % / 87 / 2,056 | 17 % / 15 / 2,199 |
+| Square root, 10 buckets | 33 % / 2.0 / 485 | 80 % / 25 / 1,545 | 94 % / 74 / 2,483 | 16 % / 11 / 2,293 |
 
 Bursts are of an update for every flow, each 10,000 sends, at a load of 0.5 otherwise.
 
-- **By count, the default, merges the least of what popular flows send.** At twice what can be sent, about 40 % for one
-  dominant flow and 30 % for ten, and about 90 % or more with the others.
+- **By count, the default, merges the least of what popular flows send.** At twice what can be sent, 39 to 49 % with
+  ten buckets or limits of 10 and 100, and 80 % or more with the square root or plain conflation.
 - **The others pay for it when overloaded.** They wait for thousands of sends, and their trades make the mean age higher
-  than with the square root. At a load of 2, ten dominant flows and three buckets, it is no better than with plain
-  conflation.
+  than with the square root, though at loads of 2 and 4 lower than with plain conflation.
 - Set `exponent` to 0.5 if the average freshness of all data matters more than the popular flows.
-- Limits of 10 and 100 do as well for the dominant flows as ten buckets, with shorter longest waits.
+- Ten buckets merge somewhat less of the dominant flows' updates than limits of 10 and 100, which have shorter longest
+  waits.
 - When all flows trade alike there is nothing to gain. Limits that follow the counts then make for longer waits, up to
-  11,307 sends.
+  8,356 sends.
 - At the opening, history spares the dominant flow: 65 % of its updates are merged, instead of 86 %. History that points
-  at the wrong flow is worse than none (95 %).
+  at the wrong flow is worse than none (96 %).
 
 Updates of different sizes, every other flow's seven times as large as those of the rest, at four times what can be
 sent. How many of the dominant flows' updates were merged / mean age, in sends of an average update:
@@ -346,13 +339,14 @@ sent. How many of the dominant flows' updates were merged / mean age, in sends o
 | | One flow, large updates | One flow, small updates | Ten flows, first large | Ten flows, first small |
 |---|---|---|---|---|
 | Plain conflation | 100 % / 272 | 100 % / 1,004 | 99 % / 461 | 100 % / 595 |
-| Charged by update | 68 % / 126 | 68 % / 66 | 64 % / 183 | 64 % / 182 |
-| Charged by the square root of the size | 71 % / 95 | 65 % / 68 | 65 % / 172 | 64 % / 194 |
-| Charged by size | 73 % / 80 | 63 % / 72 | 66 % / 154 | 64 % / 184 |
+| Charged by update | 69 % / 120 | 72 % / 68 | 66 % / 150 | 67 % / 157 |
+| Charged by the square root of the size | 70 % / 93 | 62 % / 62 | 60 % / 119 | 58 % / 120 |
+| Charged by size | 71 % / 87 | 54 % / 79 | 55 % / 133 | 51 % / 134 |
 
-How updates are charged matters little for the merging. Charge by size where the shares of bandwidth themselves matter.
+Charging by size merges fewer of the dominant flows' updates, unless the only dominant flow has the large ones. The
+longest waits are then about twice as long. Charge by size where the shares of bandwidth themselves matter.
 
-### Order books: buckets or a wheel
+### Order books: DRR or a wheel
 
 `quotepress_book_simulation [seed]` has books of ten levels, whose messages grow while they wait. Ages are in what an
 average update takes if sent by itself. By count with limits 10 and 100, mean age / longest wait, seed 1:
@@ -361,25 +355,26 @@ average update takes if sent by itself. By count with limits 10 and 100, mean ag
 |---|---|---|---|---|
 | **One flow has 90 % of trades** | | | | |
 | Plain conflation | 0.9 / 15 | 78 / 243 | 1,102 / 2,353 | 193 / 2,008 |
-| `Scheduler`, charged by update | 0.5 / 58 | 142 / 6,960 | 401 / 16,036 | 4.4 / 2,633 |
-| `Scheduler`, by size | 0.5 / 49 | 159 / 7,765 | 522 / 22,131 | 4.4 / 2,633 |
+| `DrrScheduler`, charged by update | 0.8 / 80 | 25 / 784 | 158 / 3,401 | 192 / 2,008 |
+| `DrrScheduler`, by size | 0.9 / 62 | 36 / 1,164 | 212 / 5,189 | 190 / 2,134 |
 | `WheelScheduler`, by update | 0.4 / 88 | 97 / 6,019 | 284 / 11,315 | 6.8 / 2,625 |
 | `WheelScheduler`, by size | 0.4 / 84 | 125 / 11,039 | 337 / 15,414 | 7.2 / 2,938 |
-| Square root, `Scheduler`, by update | 1.4 / 35 | 21 / 764 | 100 / 3,012 | 6.1 / 2,287 |
+| Square root, `WheelScheduler`, by update | 0.4 / 65 | 20 / 1,245 | 109 / 3,507 | 8.1 / 2,183 |
 | **Ten flows have 85 %** | | | | |
 | Plain conflation | 0.6 / 24 | 184 / 492 | 1,159 / 2,488 | 180 / 2,008 |
-| `Scheduler`, charged by update | 0.2 / 82 | 244 / 8,831 | 497 / 15,023 | 5.2 / 2,668 |
-| `Scheduler`, by size | 0.2 / 80 | 367 / 13,570 | 673 / 22,180 | 5.2 / 2,668 |
+| `DrrScheduler`, charged by update | 0.6 / 179 | 61 / 1,479 | 235 / 3,966 | 178 / 2,008 |
+| `DrrScheduler`, by size | 0.6 / 86 | 81 / 2,495 | 285 / 5,717 | 176 / 2,201 |
 | `WheelScheduler`, by update | 0.1 / 153 | 165 / 6,744 | 460 / 13,390 | 10 / 2,611 |
 | `WheelScheduler`, by size | 0.1 / 221 | 222 / 12,437 | 587 / 18,269 | 11 / 3,035 |
-| Square root, `Scheduler`, by update | 1.3 / 60 | 69 / 1,191 | 226 / 3,870 | 8.0 / 2,397 |
+| Square root, `WheelScheduler`, by update | 0.2 / 115 | 68 / 2,092 | 230 / 4,557 | 16 / 2,307 |
 
-- By count, books in general are older than with plain conflation at a load of 2, and fresher at 4 and in bursts. The
-  mean has the trades of all books, so it does not show what the dominant ones gain.
-- The wheel gives lower ages than the buckets when overloaded, and somewhat higher ones in bursts. It costs more per
-  send.
+- The mean has the trades of all books, so it does not show what the dominant ones gain.
+- **In bursts, `DrrScheduler` is no better than plain conflation.** A book has one message at a time, and one without
+  debt sends that at its first turn, whatever its weight. The wheel lets the popular books go first.
+- When overloaded, books in general are fresher with `DrrScheduler` and wait less than with the wheel, which gives the
+  popular ones more. At a load of 2 with one dominant book, the wheel makes them older than plain conflation does.
 - The wheel's strength is precision: a test finds each flow within 1 % of its share of the bytes, whatever the sizes.
-- Limits that follow the counts, charged by size, can make for very long waits: up to 38,223.
+- Limits that follow the counts, charged by size, can make for very long waits: up to 28,083.
 
 ### Queues: when every message is kept
 
@@ -392,13 +387,12 @@ mean delay of the popular flows' messages when they send 80 % of their share and
 | Others that wait | 1 | 100 | 1,990 |
 |---|---|---|---|
 | Round robin | 0.27 × / 9 | 0.25 × / 301 | 0.25 × / 5,625 |
-| `Scheduler` | **603 × / 309,544** | 0.08 × / 289,927 | 0.25 × / 12 |
 | `WheelScheduler` | 1.00 × / 5 | 1.00 × / 15 | 1.00 × / 265 |
 | `DrrScheduler`, 1 round | 1.00 × / 14 | 1.00 × / 522 | 1.00 × / 3,950 |
 | `DrrScheduler`, 16 rounds | 1.00 × / 6 | 1.00 × / 42 | 1.00 × / 360 |
 | `DrrScheduler`, 64 rounds | 1.00 × / 6 | 1.00 × / 19 | 1.00 × / 278 |
-
-The delays of 309,544 and 289,927 have no limit: they grow with the length of the simulation.
+| `ExactDrrScheduler`, 1 round | 1.00 × / 14 | 1.00 × / 524 | 1.01 × / 3,942 |
+| `ExactDrrScheduler`, 16 rounds | 1.00 × / 5 | 1.00 × / 43 | 1.00 × / 367 |
 
 A market in which trades set the weights, and other flows become popular every 50,000. Mean delay of the popular flows'
 messages / of the others':
@@ -406,9 +400,19 @@ messages / of the others':
 | | Load 0.7 | Load 0.95 | Load 0.7 and bursts |
 |---|---|---|---|
 | Round robin | 2.9 / 2.7 | 27 / 8 | 1,076 / 558 |
-| `Scheduler` | 2.8 / 2.8 | 12 / 20 | 80 / 1,055 |
 | `WheelScheduler` | 1.9 / 3.5 | 4.5 / 25 | 352 / 922 |
 | `DrrScheduler` | 2.7 / 2.9 | 12 / 19 | 544 / 825 |
+| `ExactDrrScheduler`, 1 round | 2.7 / 2.9 | 13 / 18 | 476 / 827 |
+| `ExactDrrScheduler`, 16 rounds | **1.9** / 3.0 | **4.5** / 17 | **269** / 681 |
+
+- With one round, the two rules of DRR give nearly the same delays. With 16, the published rule is much better for the
+  popular flows. Most flows have one message at a time here. With `DrrScheduler`, a flow without debt sends that at its
+  first turn, whatever its weight. With the published rule, it has to wait until its quantums cover the message, which
+  takes a popular flow fewer rounds.
+- It also favors small messages, which are covered sooner. That is part of the gain, but not all: with messages of one
+  size, the popular flows' delay at load 0.95 is 3.3 instead of 8.4.
+- When the popular flows compete with others that always have more to send, as in the table before, the rules differ
+  little.
 
 ### Warrants: many changes and few trades
 
@@ -421,10 +425,6 @@ Mean age, in sends, of the warrants that trade now: for how long a newer price h
 | | Counts halved every | All kept, load 0.9 | Latest, load 0.9 | Latest, load 2 | Latest, load 4 |
 |---|---|---|---|---|---|
 | Round robin | | 141 | 13 | 513 | 1,829 |
-| `Scheduler` | never | 254 | 28 | 280 | 538 |
-| | 400,000 | 153 | 19 | 180 | 366 |
-| | 100,000 | 231 | 28 | 250 | 490 |
-| | 25,000 | 764 | 84 | 897 | 1,360 |
 | `WheelScheduler` | never | 19 | 2.2 | 114 | 447 |
 | | 400,000 | **13** | **1.6** | **79** | **329** |
 | | 100,000 | 14 | 1.9 | 97 | 421 |
@@ -437,8 +437,6 @@ Mean age, in sends, of the warrants that trade now: for how long a newer price h
 - `WheelScheduler` keeps the traded warrants the freshest, also when every change is kept.
 - Halving every 17 trades of a warrant that trades helps with every scheduler and load. Every 4 is no clear gain, and
   every one is worse than never.
-- `Scheduler` is worse than round robin while the load is below 1: there are few warrants in the higher buckets, and
-  many in the lowest that wait.
 
 ### Ordinary books and quoted ones: two classes
 
@@ -454,7 +452,6 @@ of seeds 1 to 4:
 | Messages a second | 50,000 | 100,000 | 200,000 |
 |---|---|---|---|
 | One round robin | 5,388 / 466 | 1,141 / 185 | 170 / 66 |
-| One `Scheduler` | 456 / 1,274 | 0.05 / 280 | 0.01 / 75 |
 | One `WheelScheduler` | 27 / 1,582 | 2.1 / 325 | 0.4 / 88 |
 | One `DrrScheduler` | 83 / 1,422 | 32 / 278 | 13 / 78 |
 | **Two classes, 80 %** | **0.07** / 1,463 | **0.02** / 280 | **0.01** / 75 |
@@ -464,7 +461,7 @@ of seeds 1 to 4:
   thousands of them change at once.
 - The warrants' longest wait is about the same as with one of the weighted schedulers for all.
 - A share of 50 % is too little at 50,000 messages a second, as the ordinary books need 60 %.
-- A warrant whose update waits when it trades is sent within about 0.1 ms, instead of after 18 to 530 ms with one of the
+- A warrant whose update waits when it trades is sent within about 0.1 ms, instead of after 18 to 520 ms with one of the
   weighted schedulers for all.
 - With 8 market makers, more is merged, and the warrants' longest wait is up to 18 % longer.
 
@@ -475,31 +472,31 @@ These are synthetic flows, not recorded ones. Try it on your own before relying 
 
 `quotepress_benchmark` on an Apple M1 Pro, median of nine runs, while all flows wait:
 
-| Flows | Buckets | Send, `Scheduler` | Send, `WheelScheduler` | Send, `DrrScheduler` | Schedule a flow that waits | Count | Rebalance |
-|---|---|---|---|---|---|---|---|
-| 1,000 | 2 | 11 ns | 38 ns | 62 ns | 2.1 ns | 8 ns | 4.1 µs |
-| 1,000 | 10 | 17 ns | 38 ns | 17 ns | 2.1 ns | 8 ns | 4.4 µs |
-| 1,000 | 20 | 17 ns | 39 ns | 17 ns | 2.1 ns | 8 ns | 4.4 µs |
-| 10,000 | 2 | 10 ns | 45 ns | 100 ns | 2.1 ns | 6 ns | 4.2 µs |
-| 10,000 | 10 | 17 ns | 43 ns | 25 ns | 2.1 ns | 8 ns | 4.3 µs |
-| 10,000 | 20 | 17 ns | 43 ns | 24 ns | 2.1 ns | 8 ns | 4.4 µs |
-| 100,000 | 2 | 10 ns | 52 ns | 114 ns | 2.1 ns | 5 ns | 4.5 µs |
-| 100,000 | 10 | 16 ns | 59 ns | 27 ns | 2.2 ns | 8 ns | 4.4 µs |
-| 100,000 | 20 | 16 ns | 49 ns | 28 ns | 2.1 ns | 8 ns | 4.5 µs |
-| 1,000,000 | 2 | 31 ns | 176 ns | 72 ns | 3.4 ns | 16 ns | 4.2 µs |
-| 1,000,000 | 10 | 17 ns | 120 ns | 163 ns | 3.5 ns | 21 ns | 4.4 µs |
-| 1,000,000 | 20 | 17 ns | 124 ns | 210 ns | 3.4 ns | 20 ns | 4.4 µs |
+| Flows | Buckets | Send, `WheelScheduler` | Send, `DrrScheduler` | Schedule a flow that waits | Count | Rebalance |
+|---|---|---|---|---|---|---|
+| 1,000 | 2 | 39 ns | 61 ns | 2.1 ns | 8 ns | 4.1 µs |
+| 1,000 | 10 | 38 ns | 17 ns | 2.1 ns | 8 ns | 4.3 µs |
+| 1,000 | 20 | 38 ns | 17 ns | 2.0 ns | 8 ns | 4.3 µs |
+| 10,000 | 2 | 44 ns | 104 ns | 2.1 ns | 5 ns | 4.1 µs |
+| 10,000 | 10 | 42 ns | 25 ns | 2.1 ns | 5 ns | 4.2 µs |
+| 10,000 | 20 | 44 ns | 25 ns | 2.1 ns | 6 ns | 4.5 µs |
+| 100,000 | 2 | 56 ns | 124 ns | 2.1 ns | 6 ns | 4.2 µs |
+| 100,000 | 10 | 65 ns | 29 ns | 2.1 ns | 6 ns | 4.3 µs |
+| 100,000 | 20 | 51 ns | 29 ns | 2.1 ns | 6 ns | 4.4 µs |
+| 1,000,000 | 2 | 190 ns | 132 ns | 4.6 ns | 6 ns | 4.1 µs |
+| 1,000,000 | 10 | 130 ns | 173 ns | 4.2 ns | 20 ns | 4.3 µs |
+| 1,000,000 | 20 | 141 ns | 181 ns | 4.3 ns | 20 ns | 4.4 µs |
 
 A send is a `poll` of one flow that has more to send, without making a message. Its time varies with memory more than
-with buckets. The wheel takes longer, because it moves flows between its levels. DRR passes over flows that are in debt,
+with buckets. The wheel takes time because it moves flows between its levels. DRR passes over flows that are in debt,
 so its time depends on the weights and on `rounds`; with 1 round it goes past few.
 
 The same with a message, of a quarter of the largest size up to all of it, for 10,000 flows:
 
-| Largest | `Scheduler`, written once into the output | `LatestMessages`, copied in and out | `AllMessages`, copied in and out |
+| Largest | `WheelScheduler`, written once into the output | `LatestMessages`, copied in and out | `AllMessages`, copied in and out |
 |---|---|---|---|
-| 64 bytes | 14 ns | 46 ns | 50 ns |
-| 1,100 bytes | 20 ns | 73 ns | 73 ns |
+| 64 bytes | 46 ns | 78 ns | 52 ns |
+| 1,100 bytes | 49 ns | 93 ns | 69 ns |
 
 ## Build
 

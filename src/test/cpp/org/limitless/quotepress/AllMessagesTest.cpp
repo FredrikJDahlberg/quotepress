@@ -2,8 +2,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
+#include <limits>
 #include <random>
 #include <span>
 #include <stdexcept>
@@ -12,7 +15,6 @@
 #include <vector>
 
 #include "org/limitless/quotepress/DrrScheduler.hpp"
-#include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace org::limitless::quotepress {
@@ -32,7 +34,7 @@ template<typename AnyScheduler>
 class EveryMessage : public testing::Test
 {};
 
-using Schedulers = testing::Types<Scheduler, WheelScheduler, DrrScheduler>;
+using Schedulers = testing::Types<WheelScheduler, DrrScheduler, ExactDrrScheduler>;
 TYPED_TEST_SUITE(EveryMessage, Schedulers);
 
 TYPED_TEST(EveryMessage, IsSentInOrder)
@@ -194,6 +196,162 @@ TEST(AllMessages, RejectsWhatIsOutOfRange)
     AllMessages messages(1, 3, { .messages = 1 });
     EXPECT_THROW((void)messages.offer(0, bytesOf("abcd")), std::length_error);
     EXPECT_THROW((void)messages.offer(0, {}), std::length_error);
+}
+
+/** Deficit round robin as in the paper, written as it is there. */
+class Published
+{
+  public:
+    Published(const std::size_t keyCount, const Popularity& popularity, const double rounds) :
+      m_popularity(popularity),
+      m_queues(keyCount),
+      m_deficits(keyCount, 0.0),
+      m_rounds(rounds)
+    {}
+
+    void enqueue(const Key key, const std::size_t size)
+    {
+        m_largest = std::max(m_largest, size);
+        m_queues[key].push_back(size);
+        if (m_queues[key].size() == 1 && key != m_turn)
+        {
+            m_active.push_back(key);
+        }
+    }
+
+    /** The flow that sends next. */
+    Key front()
+    {
+        while (true)
+        {
+            if (m_turn == NONE)
+            {
+                m_turn = m_active.front();
+                m_active.pop_front();
+                m_deficits[m_turn] += quantumOf(m_turn);
+            }
+            if (static_cast<double>(m_queues[m_turn].front()) <= m_deficits[m_turn])
+            {
+                return m_turn;
+            }
+            m_active.push_back(m_turn);
+            m_turn = NONE;
+        }
+    }
+
+    /** Once that has sent. */
+    void pop()
+    {
+        auto& queue = m_queues[m_turn];
+        m_deficits[m_turn] -= static_cast<double>(queue.front());
+        queue.pop_front();
+        if (queue.empty())
+        {
+            m_deficits[m_turn] = 0.0;
+            m_turn = NONE;
+        }
+        else if (static_cast<double>(queue.front()) > m_deficits[m_turn])
+        {
+            m_active.push_back(m_turn);
+            m_turn = NONE;
+        }
+    }
+
+  private:
+    static constexpr Key NONE = std::numeric_limits<Key>::max();
+
+    [[nodiscard]] double weightOf(const std::uint32_t bucket) const
+    {
+        const auto keys = std::max<std::size_t>(m_popularity.keysIn(bucket), 1);
+        return m_popularity.shareOf(bucket) / static_cast<double>(keys);
+    }
+
+    [[nodiscard]] double quantumOf(const Key key) const
+    {
+        double least = std::numeric_limits<double>::infinity();
+        for (std::uint32_t bucket = 0; bucket < m_popularity.bucketCount(); ++bucket)
+        {
+            least = std::min(least, weightOf(bucket));
+        }
+        // In the same order as DrrScheduler, for the same rounding.
+        return weightOf(m_popularity.bucketOf(key)) / (least * m_rounds) * static_cast<double>(m_largest);
+    }
+
+    const Popularity& m_popularity;
+    std::vector<std::deque<std::size_t>> m_queues;
+    std::vector<double> m_deficits;
+    std::deque<Key> m_active;
+    double m_rounds;
+    std::size_t m_largest = 1;
+    Key m_turn = NONE;
+};
+
+class ExactDrr : public testing::TestWithParam<std::uint32_t>
+{};
+
+// With queues that empty now and then, long ones, weights that change, and messages that come while one is sent.
+TEST_P(ExactDrr, SendsInTheOrderOfThePublishedAlgorithm)
+{
+    constexpr Key KEYS = 12;
+    constexpr std::size_t LARGEST = 300;
+    std::mt19937 random(8);
+    AllMessages<ExactDrrScheduler> messages(KEYS, LARGEST, { .messages = 5'000 }, { .historyPerKey = 20 }, GetParam());
+    Published published(KEYS, messages.popularity(), GetParam());
+    const std::vector<std::byte> bytes(LARGEST);
+    const auto add = [&] {
+        const Key key = random() % (1 + random() % KEYS);
+        const std::size_t size = 1 + random() % LARGEST;
+        ASSERT_TRUE(messages.offer(key, std::span(bytes).first(size)));
+        published.enqueue(key, size);
+    };
+    std::size_t emptied = 0;
+    for (int i = 0; i < 200'000; ++i)
+    {
+        const std::size_t aim = i / 1000 % 3 == 0 ? 2 : 200; // how many wait
+        while (messages.waiting() < aim && random() % 4 != 0)
+        {
+            add();
+        }
+        messages.count(random() % (1 + random() % KEYS));
+        if (messages.isRebalanceDue())
+        {
+            messages.rebalance();
+        }
+        if (messages.waiting() == 0)
+        {
+            ++emptied;
+            continue;
+        }
+        if (i % 2 == 0)
+        {
+            const auto message = messages.front();
+            ASSERT_EQ(message->key, published.front()) << i;
+            published.pop();
+            messages.pop(static_cast<double>(message->bytes.size()));
+            continue;
+        }
+        ASSERT_EQ(messages.poll(1, [](const Message&) { return 0; }), 0u); // that makes no difference
+        ASSERT_EQ(messages.poll(1,
+                                [&](const Message& message) {
+                                    EXPECT_EQ(message.key, published.front()) << i;
+                                    if (random() % 4 == 0)
+                                    {
+                                        add();
+                                    }
+                                    published.pop();
+                                    return message.bytes.size();
+                                }),
+                  1u);
+        ASSERT_FALSE(HasFailure());
+    }
+    EXPECT_GT(emptied, 100u);
+}
+
+INSTANTIATE_TEST_SUITE_P(Rounds, ExactDrr, testing::Values(1, 4, 16));
+
+TEST(AllMessages, TellsTheSchedulerWhatElseItTakes)
+{
+    EXPECT_THROW(AllMessages<>(1, 10, { .messages = 1 }, {}, 0), std::invalid_argument); // no rounds
 }
 
 } // namespace

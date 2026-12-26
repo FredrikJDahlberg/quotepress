@@ -22,7 +22,6 @@
 
 #include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/Market.hpp"
-#include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace {
@@ -185,10 +184,9 @@ int main(const int argumentCount, const char* const* const arguments)
         std::printf("\n%s, load %.1f\n%-22s %17s   %17s   %17s\n",
                     isEveryChangeKept ? "Every change is kept" : "Only the latest price is kept", load,
                     "age: mean, 99 %", "traded now", "traded before", "others");
-        simulate("round robin", seed, load, isEveryChangeKept, 0.0, Scheduler(WARRANTS, { .buckets = 1 }));
+        simulate("round robin", seed, load, isEveryChangeKept, 0.0, FirstCome(WARRANTS));
         for (const double fadeEvery : { 0.0, 400'000.0, 100'000.0, 25'000.0 })
         {
-            simulate("buckets", seed, load, isEveryChangeKept, fadeEvery, Scheduler(WARRANTS));
             simulate("wheel", seed, load, isEveryChangeKept, fadeEvery, WheelScheduler(WARRANTS));
             simulate("DRR", seed, load, isEveryChangeKept, fadeEvery, DrrScheduler(WARRANTS));
         }

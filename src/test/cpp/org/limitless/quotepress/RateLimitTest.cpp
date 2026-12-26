@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "org/limitless/quotepress/OutputLimit.hpp"
-#include "org/limitless/quotepress/Scheduler.hpp"
+#include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace org::limitless::quotepress {
 namespace {
@@ -69,7 +69,7 @@ TEST(RateLimit, AWholeSenderKeepsToItsRate)
     constexpr std::uint64_t BURST = 1'250;    // 1 ms
     constexpr std::size_t LARGEST = 1'500;
     std::mt19937 random(7);
-    Scheduler scheduler(100);
+    WheelScheduler scheduler(100);
     std::vector<std::size_t> sizes(100);
     OutputLimit output;
     RateLimit rate(RATE, BURST);

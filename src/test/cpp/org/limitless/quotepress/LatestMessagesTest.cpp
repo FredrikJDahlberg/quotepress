@@ -1,4 +1,5 @@
 #include "org/limitless/quotepress/LatestMessages.hpp"
+#include "org/limitless/quotepress/DrrScheduler.hpp" // sends equal flows in the order they came
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 #include <gtest/gtest.h>
@@ -28,7 +29,7 @@ std::string textOf(const std::span<const std::byte> bytes)
 
 TEST(LatestMessages, SendsTheLatestWhateverItsSize)
 {
-    LatestMessages scheduler(2, 10);
+    LatestMessages<DrrScheduler> scheduler(2, 10);
     EXPECT_FALSE(scheduler.front());
     EXPECT_FALSE(scheduler.offer(0, bytesOf("long text!")));
     EXPECT_FALSE(scheduler.offer(1, bytesOf("x")));
@@ -44,7 +45,7 @@ TEST(LatestMessages, SendsTheLatestWhateverItsSize)
 
 TEST(LatestMessages, AMessageThatCouldNotBeSentCanStillBeReplaced)
 {
-    LatestMessages scheduler(3, 10);
+    LatestMessages<DrrScheduler> scheduler(3, 10);
     scheduler.offer(1, bytesOf("old"));
     scheduler.offer(2, bytesOf("other"));
     EXPECT_EQ(textOf(scheduler.front()->bytes), "old");
@@ -89,7 +90,7 @@ TEST(LatestMessages, RejectsSizesOutOfRange)
 TEST(LatestMessages, TakesTheLargestUdpPayload)
 {
     EXPECT_EQ(MAX_MESSAGE_SIZE, 65'507u);
-    LatestMessages scheduler(2, MAX_MESSAGE_SIZE);
+    LatestMessages<DrrScheduler> scheduler(2, MAX_MESSAGE_SIZE);
     const std::string first(MAX_MESSAGE_SIZE, 'a');
     const std::string second(MAX_MESSAGE_SIZE, 'b');
     scheduler.offer(0, bytesOf(first));
@@ -220,7 +221,7 @@ TEST(LatestMessages, KeepsWhatComesAfterAnEmptyMessageWhileSending)
 
 TEST(LatestMessages, CountsWhatWasNeverSent)
 {
-    LatestMessages messages(2, 10);
+    LatestMessages<DrrScheduler> messages(2, 10);
     const auto offer = [&](const Key key) { messages.offer(key, bytesOf("text")); };
     offer(0);
     offer(1);

@@ -27,7 +27,7 @@ namespace org::limitless::quotepress {
  * A message is copied into its place. If the messages are in a log already, it is better to keep their positions, and
  * use a scheduler alone.
  *
- * @tparam AnyScheduler DrrScheduler, WheelScheduler or Scheduler
+ * @tparam AnyScheduler DrrScheduler, ExactDrrScheduler or WheelScheduler
  */
 template<typename AnyScheduler = DrrScheduler>
 class AllMessages
@@ -45,10 +45,12 @@ class AllMessages
      *
      * @throws std::invalid_argument for no flows, no room, unusable settings or a largest size of 0 or above
      *                               MAX_MESSAGE_SIZE
+     * @param others what else the scheduler takes, such as the rounds of DrrScheduler
      */
-    AllMessages(const std::size_t keyCount, const std::size_t largest, const Room& room,
-                const Settings& settings = {}) :
-      m_scheduler(keyCount, settings),
+    template<typename... Others>
+    AllMessages(const std::size_t keyCount, const std::size_t largest, const Room& room, const Settings& settings = {},
+                const Others&... others) :
+      m_scheduler(keyCount, settings, others...),
       m_queues(keyCount),
       m_room(room),
       m_largest(largest),
@@ -112,6 +114,10 @@ class AllMessages
         queue.last = place;
         ++queue.size;
         ++m_messages;
+        if (queue.size == 1)
+        {
+            announceFirstOf(key);
+        }
         m_scheduler.schedule(key);
         return true;
     }
@@ -241,6 +247,16 @@ class AllMessages
         --m_messages;
         m_places[place].next = m_free;
         m_free = place;
+        announceFirstOf(key);
+    }
+
+    void announceFirstOf(const Key key)
+    {
+        if constexpr (requires { m_scheduler.announce(key, 0.0); })
+        {
+            const auto& queue = m_queues[key];
+            m_scheduler.announce(key, queue.size == 0 ? 0.0 : static_cast<double>(m_places[queue.first].size));
+        }
     }
 
     void checkSize(const std::size_t size) const

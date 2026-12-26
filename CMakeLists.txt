@@ -42,7 +42,6 @@ if(QUOTEPRESS_BUILD_TESTS)
             ${TEST_PATH}/PollingTest.cpp
             ${TEST_PATH}/PopularityTest.cpp
             ${TEST_PATH}/RateLimitTest.cpp
-            ${TEST_PATH}/SchedulerTest.cpp
             ${TEST_PATH}/TwoClassSchedulerTest.cpp
             ${TEST_PATH}/WheelSchedulerTest.cpp)
     target_link_libraries(quotepress_tests PRIVATE quotepress GTest::gtest_main)

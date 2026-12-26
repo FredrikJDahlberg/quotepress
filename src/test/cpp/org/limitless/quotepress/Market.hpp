@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "org/limitless/quotepress/Popularity.hpp"
+#include "org/limitless/quotepress/RoundRobin.hpp"
 
 namespace org::limitless::quotepress {
 
@@ -84,5 +85,36 @@ inline Market concentrated(std::string name, const std::size_t top, const double
     }
     return { std::move(name), std::move(trades), top };
 }
+
+/** What the schedulers are compared with: the keys take turns in the order they came, and counting changes nothing. */
+class FirstCome : public RoundRobin
+{
+  public:
+    explicit FirstCome(const std::size_t keyCount) : RoundRobin(keyCount), m_popularity(keyCount, { .buckets = 1 })
+    {}
+
+    void count(Key /* key */, double /* amount */ = 1.0)
+    {}
+
+    [[nodiscard]] static bool isRebalanceDue() noexcept
+    {
+        return false;
+    }
+
+    void rebalance()
+    {}
+
+    void fade(double /* factor */)
+    {}
+
+    /** All alike. */
+    [[nodiscard]] const Popularity& popularity() const noexcept
+    {
+        return m_popularity;
+    }
+
+  private:
+    Popularity m_popularity;
+};
 
 } // namespace org::limitless::quotepress

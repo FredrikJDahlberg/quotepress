@@ -12,7 +12,6 @@
 #include "org/limitless/quotepress/AllMessages.hpp"
 #include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/LatestMessages.hpp"
-#include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace {
@@ -51,7 +50,7 @@ void compareMessages(std::int64_t& sum)
             return std::span(input).first(largest / 4 + i * 2'654'435'761u % (largest - largest / 4));
         };
         const auto keyAt = [&](const std::uint64_t i) { return static_cast<Key>(i * 2'654'435'761u % KEYS); };
-        Scheduler scheduler(KEYS);
+        WheelScheduler scheduler(KEYS);
         LatestMessages messages(KEYS, largest);
         AllMessages all(KEYS, largest, { .messages = KEYS });
         for (std::uint64_t i = 0; i < KEYS; ++i)
@@ -97,14 +96,14 @@ void compareMessages(std::int64_t& sum)
 
 int main()
 {
-    std::printf("%8s %8s %14s %14s %14s %14s %14s %14s\n", "keys", "buckets", "send", "by wheel", "by DRR",
-                "waits already", "count", "rebalance");
+    std::printf("%8s %8s %14s %14s %14s %14s %14s\n", "keys", "buckets", "by wheel", "by DRR", "waits already", "count",
+                "rebalance");
     std::int64_t sum = 0;
     for (const std::size_t keys : { 1'000u, 10'000u, 100'000u, 1'000'000u })
     {
         for (const std::uint32_t buckets : { 2u, 10u, 20u })
         {
-            Scheduler scheduler(keys, { .buckets = buckets });
+            WheelScheduler scheduler(keys, { .buckets = buckets });
             for (Key key = 0; key < keys; ++key)
             {
                 scheduler.count(key, 1e6 / (key + 1.0));
@@ -116,7 +115,7 @@ int main()
             {
                 scheduler.schedule(keyAt(i));
             }
-            const double send = nanosOf(500'000, [&](int) {
+            const double byWheel = nanosOf(500'000, [&](int) {
                 scheduler.poll(1, [&](const Key key) {
                     sum += key;
                     scheduler.schedule(key); // it has more to send
@@ -141,15 +140,14 @@ int main()
                     });
                 });
             };
-            const double byWheel = sendBy(WheelScheduler(keys, { .buckets = buckets }));
             const double byDrr = sendBy(DrrScheduler(keys, { .buckets = buckets }));
             const double again = nanosOf(
                 500'000, [&](const int i) { sum += scheduler.schedule(keyAt(static_cast<std::uint64_t>(i))) ? 1 : 0; });
             const double count =
                 nanosOf(500'000, [&](const int i) { scheduler.count(keyAt(static_cast<std::uint64_t>(i))); });
             const double rebalance = nanosOf(2'000, [&](int) { scheduler.rebalance(); });
-            std::printf("%8zu %8u %11.1f ns %11.1f ns %11.1f ns %11.1f ns %11.1f ns %11.0f ns\n", keys, buckets, send,
-                        byWheel, byDrr, again, count, rebalance);
+            std::printf("%8zu %8u %11.1f ns %11.1f ns %11.1f ns %11.1f ns %11.0f ns\n", keys, buckets, byWheel, byDrr,
+                        again, count, rebalance);
         }
     }
     compareMessages(sum);

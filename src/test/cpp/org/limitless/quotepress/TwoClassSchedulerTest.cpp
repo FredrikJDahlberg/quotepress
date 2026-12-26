@@ -10,7 +10,6 @@
 #include <vector>
 
 #include "org/limitless/quotepress/RoundRobin.hpp"
-#include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace org::limitless::quotepress {
@@ -20,7 +19,7 @@ template<typename Weighted>
 class TwoClasses : public testing::Test
 {};
 
-using Schedulers = testing::Types<DrrScheduler, WheelScheduler, Scheduler>;
+using Schedulers = testing::Types<DrrScheduler, WheelScheduler>;
 TYPED_TEST_SUITE(TwoClasses, Schedulers);
 
 // However many take turns. The bytes never stray from the shares by more than a few messages.

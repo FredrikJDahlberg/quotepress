@@ -21,11 +21,15 @@ namespace org::limitless::quotepress {
  * Between the classes it is deficit round robin, with each class as a flow, and quantums of less than a message, so
  * that they alternate. What one class does not use, the other gets, and nothing is saved up or owed for that.
  *
- * @tparam Weighted DrrScheduler, WheelScheduler or Scheduler
+ * @tparam Weighted DrrScheduler or WheelScheduler
  */
 template<typename Weighted = DrrScheduler>
 class TwoClassScheduler : public Polling<TwoClassScheduler<Weighted>>
 {
+    static_assert(
+        !requires(Weighted scheduler) { scheduler.announce(0, 1.0); },
+        "this scheduler must be told what messages cost before they are sent: use AllMessages");
+
   public:
     /**
      * @param weightedCount how many flows are weighted: from 0 on

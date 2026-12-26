@@ -25,7 +25,6 @@
 
 #include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/Market.hpp"
-#include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/TwoClassScheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
@@ -267,8 +266,7 @@ int main(const int argumentCount, const char* const* const arguments)
                     sendRate, "", "ordinary, calm", "ordinary, busy", "warrants' wait", "replaced", "after");
         std::printf("%-22s %9s %8s %9s %8s   %8s %8s   %7s %7s   %8s\n", "", "mean", "99 %", "mean", "99 %", "busy",
                     "longest", "calm", "busy", "a trade");
-        simulate("one, round robin", seed, marketMakers, sendRate, Scheduler(BOOKS, { .buckets = 1 }));
-        simulate("one, buckets", seed, marketMakers, sendRate, Scheduler(BOOKS));
+        simulate("one, round robin", seed, marketMakers, sendRate, FirstCome(BOOKS));
         simulate("one, wheel", seed, marketMakers, sendRate, WheelScheduler(BOOKS));
         simulate("one, DRR", seed, marketMakers, sendRate, DrrScheduler(BOOKS));
         simulate("one, DRR, 64 rounds", seed, marketMakers, sendRate, DrrScheduler(BOOKS, {}, 64));

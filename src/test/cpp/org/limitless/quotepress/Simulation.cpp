@@ -21,7 +21,7 @@
 #include <vector>
 
 #include "org/limitless/quotepress/Market.hpp"
-#include "org/limitless/quotepress/Scheduler.hpp"
+#include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace {
 
@@ -36,7 +36,7 @@ struct Scenario
     std::vector<double> history; // counts to start from
     std::uint64_t seed = 1;
     std::vector<double> sizes = {}; // of each key's updates, on average, in any unit; without any, all are alike
-    double costExponent = 0.0;      // a bucket is charged size^this for an update
+    double costExponent = 0.0;      // a key is charged size^this for an update
 };
 
 struct Update // the latest of a key
@@ -58,7 +58,8 @@ struct Outcome
  * Updates are half from trading, so that they follow the trades, and half from quoting, which all keys have alike.
  * There is a trade for every ten sends.
  */
-Outcome simulate(const Market& market, const Scenario& scenario, const Settings& settings)
+template<typename AnyScheduler>
+Outcome simulate(const Market& market, const Scenario& scenario, AnyScheduler scheduler)
 {
     Random random(scenario.seed);
     std::vector<double> updates(KEYS);
@@ -76,7 +77,6 @@ Outcome simulate(const Market& market, const Scenario& scenario, const Settings&
     }
 
     std::vector<Update> latest(KEYS);
-    Scheduler scheduler(KEYS, settings);
     for (Key key = 0; key < scenario.history.size(); ++key)
     {
         scheduler.count(key, scenario.history[key]);
@@ -185,6 +185,14 @@ Outcome simulate(const Market& market, const Scenario& scenario, const Settings&
     outcome.merged = static_cast<double>(replaced) / static_cast<double>(offered);
     outcome.mergedPopular = static_cast<double>(replacedPopular) / static_cast<double>(offeredPopular); // NaN if none
     return outcome;
+}
+
+/** With one bucket, all keys are alike: then they are sent in the order they came. */
+Outcome simulate(const Market& market, const Scenario& scenario, const Settings& settings)
+{
+    return settings.limits.empty() && settings.buckets == 1
+               ? simulate(market, scenario, FirstCome(KEYS))
+               : simulate(market, scenario, WheelScheduler(KEYS, settings));
 }
 
 struct Way
@@ -312,6 +320,6 @@ int main(const int argumentCount, const char* const* const arguments)
     {
         show("", name,
              simulate(market, { .load = 4.0, .duration = 20'000.0, .warmUp = 0.0, .history = history, .seed = seed },
-                      {}));
+                      Settings{}));
     }
 }
