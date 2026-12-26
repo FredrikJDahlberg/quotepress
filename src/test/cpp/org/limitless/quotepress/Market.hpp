@@ -1,3 +1,6 @@
+// Copyright 2026 Fredrik Dahlberg
+// SPDX-License-Identifier: Apache-2.0
+
 #pragma once
 
 // What the simulations have in common: made-up markets, and random numbers that are the same everywhere.

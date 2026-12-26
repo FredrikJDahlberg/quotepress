@@ -13,11 +13,27 @@ else()
 endif()
 option(QUOTEPRESS_BUILD_TESTS "Build the tests, the simulation and the benchmark" ${QUOTEPRESS_IS_TOP_LEVEL})
 option(QUOTEPRESS_SANITIZE "Build the tests with the address and undefined behavior sanitizers, and asserts" OFF)
+option(QUOTEPRESS_INSTALL "Install the headers and the CMake package" ${QUOTEPRESS_IS_TOP_LEVEL})
 
 add_library(quotepress INTERFACE)
 add_library(quotepress::quotepress ALIAS quotepress)
-target_include_directories(quotepress INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/main/cpp>)
+target_include_directories(quotepress INTERFACE
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/main/cpp>
+        $<INSTALL_INTERFACE:include>)
 target_compile_features(quotepress INTERFACE cxx_std_20)
+
+if(QUOTEPRESS_INSTALL)
+    include(CMakePackageConfigHelpers)
+    set(PACKAGE_PATH share/cmake/quotepress)
+    install(DIRECTORY src/main/cpp/ DESTINATION include FILES_MATCHING PATTERN "*.hpp")
+    install(FILES LICENSE NOTICE DESTINATION share/licenses/quotepress)
+    install(TARGETS quotepress EXPORT quotepressTargets)
+    # There are no dependencies to find, so the targets are all that the package needs.
+    install(EXPORT quotepressTargets FILE quotepressConfig.cmake NAMESPACE quotepress:: DESTINATION ${PACKAGE_PATH})
+    write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/quotepressConfigVersion.cmake
+            COMPATIBILITY SameMinorVersion ARCH_INDEPENDENT)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/quotepressConfigVersion.cmake DESTINATION ${PACKAGE_PATH})
+endif()
 
 if(QUOTEPRESS_BUILD_TESTS)
     set(TEST_PATH src/test/cpp/org/limitless/quotepress)

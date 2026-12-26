@@ -1,3 +1,6 @@
+// Copyright 2026 Fredrik Dahlberg
+// SPDX-License-Identifier: Apache-2.0
+
 #include "org/limitless/quotepress/LatestMessages.hpp"
 #include "org/limitless/quotepress/DrrScheduler.hpp" // sends equal flows in the order they came
 #include "org/limitless/quotepress/WheelScheduler.hpp"

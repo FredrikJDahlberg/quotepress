@@ -1,3 +1,6 @@
+// Copyright 2026 Fredrik Dahlberg
+// SPDX-License-Identifier: Apache-2.0
+
 // Compares the schedulers when every message is kept and sent, so that keys have queues.
 //
 // Messages are of 157 or 1,100 bytes. Time is counted in what an average message takes, and so are the delays, from

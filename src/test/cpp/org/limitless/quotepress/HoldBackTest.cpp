@@ -1,3 +1,6 @@
+// Copyright 2026 Fredrik Dahlberg
+// SPDX-License-Identifier: Apache-2.0
+
 #include <limits>
 #include <optional>
 #include <stdexcept>

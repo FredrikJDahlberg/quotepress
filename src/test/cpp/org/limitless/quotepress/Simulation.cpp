@@ -1,3 +1,6 @@
+// Copyright 2026 Fredrik Dahlberg
+// SPDX-License-Identifier: Apache-2.0
+
 // How old the data is that receivers have, for several ways of sharing the sends. Time is counted in sends: 1 is what
 // one send takes, so that the results hold for a system of any speed. The load is updates per send: above 1 some have
 // to be merged. The same seed gives the same updates and trades to every way.

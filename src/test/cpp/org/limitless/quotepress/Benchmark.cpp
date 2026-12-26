@@ -1,3 +1,6 @@
+// Copyright 2026 Fredrik Dahlberg
+// SPDX-License-Identifier: Apache-2.0
+
 // What the scheduler itself costs, per message, while every key waits: the worst case for front().
 
 #include <algorithm>

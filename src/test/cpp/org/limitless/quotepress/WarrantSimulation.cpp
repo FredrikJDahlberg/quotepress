@@ -1,3 +1,6 @@
+// Copyright 2026 Fredrik Dahlberg
+// SPDX-License-Identifier: Apache-2.0
+
 // Compares the schedulers for warrants: many price changes and very few trades.
 //
 // 10,000 warrants are on 100 underlyings. When an underlying moves, all 100 of its warrants change their price at once.

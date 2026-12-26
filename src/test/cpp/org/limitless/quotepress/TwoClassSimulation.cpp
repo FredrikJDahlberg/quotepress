@@ -1,3 +1,6 @@
+// Copyright 2026 Fredrik Dahlberg
+// SPDX-License-Identifier: Apache-2.0
+
 // Compares two classes with one scheduler for all, for a market like that of Swedish warrants: 1,000 ordinary books, of
 // which every change is kept and sent, and 60,000 books that 6 or 8 market makers quote, of which only the latest is.
 //
