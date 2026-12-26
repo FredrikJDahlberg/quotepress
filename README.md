@@ -72,7 +72,7 @@ With CMake:
 include(FetchContent)
 FetchContent_Declare(quotepress
         GIT_REPOSITORY https://github.com/FredrikJDahlberg/quotepress.git
-        GIT_TAG        main) # better a commit, so that it changes only when you want it to
+        GIT_TAG        v0.1.0)
 FetchContent_MakeAvailable(quotepress)
 
 target_link_libraries(your_program PRIVATE quotepress::quotepress)
