@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cassert>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -12,8 +13,10 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
+#include "org/limitless/quotepress/FlowClass.hpp"
 #include "org/limitless/quotepress/Message.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
@@ -27,7 +30,7 @@ namespace org::limitless::quotepress {
  * Each flow has a place for its bytes, allocated when this is made. A message is copied into it, so an application that
  * can make its messages when it is their turn, from data that it has, does better with a scheduler alone.
  *
- * @tparam AnyScheduler WheelScheduler or DrrScheduler
+ * @tparam AnyScheduler WheelScheduler, DrrScheduler or a Scheduler
  */
 template<typename AnyScheduler = WheelScheduler>
 class LatestMessages
@@ -44,18 +47,14 @@ class LatestMessages
      * @throws std::invalid_argument for no flows, unusable settings or a largest size of 0 or above MAX_MESSAGE_SIZE
      */
     LatestMessages(const std::size_t keyCount, const std::size_t largest, const Settings& settings = {}) :
-      m_scheduler(keyCount, settings),
-      m_sizes(keyCount),
-      m_replacedOf(keyCount),
-      m_largest(largest),
-      m_stride((largest + 63) / 64 * 64)
-    {
-        if (largest == 0 || largest > MAX_MESSAGE_SIZE || m_stride > std::numeric_limits<std::size_t>::max() / keyCount)
-        {
-            throw std::invalid_argument("the largest size is out of range");
-        }
-        m_bytes = std::make_unique_for_overwrite<std::byte[]>(keyCount * m_stride);
-    }
+      LatestMessages(AnyScheduler(keyCount, settings), keyCount, largest)
+    {}
+
+    /** For a Scheduler, whose flows are in classes. */
+    LatestMessages(const std::vector<FlowClass>& classes, const std::size_t largest)
+        requires std::constructible_from<AnyScheduler, const std::vector<FlowClass>&>
+      : LatestMessages(AnyScheduler(classes), flowsIn(classes), largest)
+    {}
 
     /**
      * Copies a message, in place of one that waits. After an empty one, the flow has nothing to send.
@@ -174,6 +173,12 @@ class LatestMessages
         m_scheduler.setWeights(weights);
     }
 
+    /** The same for one class of a Scheduler, by its number: see Scheduler::setWeights(). */
+    void setWeights(const std::size_t number, const std::vector<double>& weights)
+    {
+        m_scheduler.setWeights(number, weights);
+    }
+
     /** Lets the counts so far weigh less: see Popularity::fade(). */
     void fade(const double factor)
     {
@@ -185,7 +190,27 @@ class LatestMessages
         return m_scheduler.popularity();
     }
 
+    /** Of one class of a Scheduler, by its number: see Scheduler::popularity(). */
+    [[nodiscard]] const Popularity& popularity(const std::size_t number) const
+    {
+        return m_scheduler.popularity(number);
+    }
+
   private:
+    LatestMessages(AnyScheduler&& scheduler, const std::size_t keyCount, const std::size_t largest) :
+      m_scheduler(std::move(scheduler)),
+      m_sizes(keyCount),
+      m_replacedOf(keyCount),
+      m_largest(largest),
+      m_stride((largest + 63) / 64 * 64)
+    {
+        if (largest == 0 || largest > MAX_MESSAGE_SIZE || m_stride > std::numeric_limits<std::size_t>::max() / keyCount)
+        {
+            throw std::invalid_argument("the largest size is out of range");
+        }
+        m_bytes = std::make_unique_for_overwrite<std::byte[]>(keyCount * m_stride);
+    }
+
     [[nodiscard]] Message messageOf(const Key key) const
     {
         return { key, { placeOf(key), m_sizes[key] } };

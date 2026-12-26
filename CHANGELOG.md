@@ -2,6 +2,11 @@
 
 ## Not yet released
 
+- `Scheduler` is new: any number of classes of flows, each with a share of the bandwidth, whose flows are weighted or
+  take turns. `AllMessages` and `LatestMessages` can have it inside.
+- `TwoClassScheduler` is removed. `Scheduler` with two classes sends in the same order. Instead of
+  `TwoClassScheduler<>(1'000, 60'000, 0.8)`, write `Scheduler({ { .flows = 1'000, .share = 0.8 }, { .flows = 60'000,
+  .share = 0.2, .isWeighted = false } })`.
 - CMake 3.22 is enough, where 3.25 was needed. That is the version of Ubuntu 22.04.
 - `AllMessages` can be made without naming its scheduler with GCC 11 too.
 - Limits that are not given are now half of the highest count, a quarter and so on, and there are 20 buckets, where

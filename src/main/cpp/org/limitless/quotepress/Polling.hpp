@@ -187,7 +187,11 @@ class Polling
     {
         auto& scheduler = static_cast<AnyScheduler&>(*this);
         assert(!isSending() && "a callback must not call poll(), fill(), front() or pop()");
-        if constexpr (requires { scheduler.rebalance(); })
+        if constexpr (requires { scheduler.rebalanceItself(); })
+        {
+            scheduler.rebalanceItself();
+        }
+        else if constexpr (requires { scheduler.rebalance(); })
         {
             if (scheduler.isRebalanceDue() && scheduler.popularity().rebalancesItself())
             {

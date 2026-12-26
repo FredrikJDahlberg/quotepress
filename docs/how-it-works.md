@@ -37,8 +37,8 @@ sends next:
 | A message | Lowers the flow's deficit counter | Moves the flow's own turn on |
 | Popular flows | Send in bursts, of up to a quantum for each round | Are spread out evenly |
 
-Both are fair between flows, by bytes. `RoundRobin` and `TwoClassScheduler` are for special cases: see [Which
-scheduler](../README.md#which-scheduler).
+Both are fair between flows, by bytes. `Scheduler` has either inside, and can divide the flows into classes, for which
+it uses deficit round robin too: see [Classes](settings.md#classes).
 
 ## Deficit round robin
 

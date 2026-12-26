@@ -55,7 +55,7 @@ What to use depends on what happens to a message while it waits:
 |---|---|
 | Only the latest message of each flow | `LatestMessages` |
 | Every message, in order | `AllMessages` |
-| To write each message at its flow's turn, from data that you have. Nothing is copied | [A scheduler alone](#a-scheduler-alone): `WheelScheduler`, or `DrrScheduler` if flows have many messages waiting |
+| To write each message at its flow's turn, from data that you have. Nothing is copied | [A scheduler alone](#a-scheduler-alone): `Scheduler` |
 
 And on how you know which flows matter:
 
@@ -63,6 +63,7 @@ And on how you know which flows matter:
 |---|---|
 | How much each is to get | [Give weights](#weights-that-are-given), as above |
 | What makes one popular, such as trades | Leave out the weights, and call `count(key)` for each |
+| That some kinds of flows must not slow down others, such as warrants and stocks | Put them in [classes](#classes-of-flows), each with a share of the bandwidth |
 
 ### Add it to a project
 
@@ -100,15 +101,16 @@ A complete program that uses a scheduler alone, with symbols for flows, is in
 
 ### A scheduler alone
 
-All schedulers have the same functions, but for `RoundRobin`, which has no weights to `rebalance` or `fade`. They have
+All schedulers have the same functions, but for `RoundRobin`, which has no weights to `rebalance` or `fade`, and
+`Scheduler`, whose `setWeights` and `popularity` are for one of its classes. They have
 no clock and know no rates: the same calls give the same result on a system of any speed. They are for one thread.
 
 ```cpp
-#include "org/limitless/quotepress/WheelScheduler.hpp"
+#include "org/limitless/quotepress/Scheduler.hpp"
 
 using namespace org::limitless::quotepress;
 
-WheelScheduler scheduler(keyCount);
+Scheduler scheduler({ { .flows = keyCount } }); // one class, with all flows
 
 states[key].apply(change);
 scheduler.schedule(key);             // it is active now; keeps its place if it was already
@@ -142,6 +144,30 @@ scheduler.poll(16, [&](const Key key) -> std::size_t {
 });
 ```
 
+### Classes of flows
+
+`Scheduler` can have several classes of flows, each with a share of the bandwidth. However many flows a class has and
+however often they change, the others keep their shares. What a class does not use, the others get.
+
+```cpp
+Scheduler scheduler({
+    { .flows = 1'020, .share = 75 },                       // 0 to 1,019: stocks and futures, weighted by their counts
+    { .flows = 10'000, .share = 15, .isWeighted = false }, // 1,020 to 11,019: options, which take turns
+    { .flows = 60'000, .share = 10, .isWeighted = false }, // the rest: warrants, which take turns too
+});
+```
+
+- The scheduler does not know what the flows are, only how many there are at most. A class may be empty, and with only
+  one it sends in the same order as `DrrScheduler` alone, for about 10 ns more a send.
+- Let flows take turns if they change all the time but are seldom counted, as when market makers quote them.
+- Make the share of a class whose messages must all be sent larger than what it needs. If it is smaller, its queues
+  grow.
+- `Scheduler<WheelScheduler>` weights with that instead of `DrrScheduler`: see [Which scheduler](#which-scheduler).
+- `AllMessages<Scheduler<>>` and `LatestMessages<Scheduler<>>` take the classes in place of the number of flows.
+
+It is only about bandwidth: messages that have to be in order with each other, such as the status and the trades of an
+instrument, belong in the same flow.
+
 ### Weights that are given
 
 Some flows are known to matter more, but there is nothing to count. Most trades in currencies, for example, are not
@@ -164,7 +190,8 @@ scheduler.setWeights({ 30, 50, 15, 5 }); // from now on, such as while Tokyo is 
   to 65,536 different weights.
 - With `LatestMessages`, or whenever flows have one message at a time, use `WheelScheduler`, its default: see [Which
   scheduler](#which-scheduler).
-- `AllMessages`, `LatestMessages` and `TwoClassScheduler` take them too, the last for its weighted flows only.
+- `AllMessages` and `LatestMessages` take them too, and `Scheduler` for each class, in its `settings`. There,
+  `setWeights` has the number of the class first.
 
 ### Strategies for what waits
 
@@ -219,6 +246,9 @@ can carry over IPv4. `AllMessages` has one room for all flows; without `perKey`,
 
 ### Which scheduler
 
+`Scheduler` is for most uses. It has a `DrrScheduler`, a `WheelScheduler` or a `RoundRobin`
+inside for each class. Those can also be used by themselves, which is a little faster:
+
 | | Method | Fair between | Suits |
 |---|---|---|---|
 | `DrrScheduler` | DRR | Flows that stay active, by bytes, within a fixed bound | Flows with several messages in their queue |
@@ -226,7 +256,7 @@ can carry over IPv4. `AllMessages` has one room for all flows; without `perKey`,
 | `ExactDrrScheduler` | DRR with the published rule | As `DrrScheduler` | `AllMessages`, best with 16 `rounds` |
 | `WheelScheduler` | Virtual time for each flow | Flows, by bytes | Flows with one message at a time, or a low latency for popular flows |
 | `RoundRobin` | Round robin, without quantums | Flows, by messages | Flows that are too seldom counted to tell apart, with messages of similar sizes |
-| `TwoClassScheduler` | DRR between two classes | Two classes, by bytes | Some flows to weight, and many others that change all the time but are seldom counted |
+| `Scheduler` | DRR between classes | Classes, by bytes, and in them as above | One kind of flows, or several that must not slow each other down |
 
 - With `DrrScheduler`, a flow with a single message at a time sends at most once for each round. It is still favored, as
   less popular flows, which are in debt for longer, miss rounds, but by no more than about `rounds` times.
@@ -257,13 +287,18 @@ is higher than with plain conflation. When nothing has to wait, there is no diff
 simulations](docs/simulations.md), which can also be run [with your own
 market](docs/simulations.md#a-market-that-was-measured).
 
-A send takes 15 to 49 ns on an Apple M1 Pro with up to 100,000 flows, without making the message. See
+**Classes keep the others' latency low when thousands of quoted flows change at once.** With 1,000 stocks, 20 futures,
+10,000 options and 60,000 warrants on an output of 100,000 messages a second, the p99 is 0.05 ms for the stocks with
+three classes, and 131 ms with one `DrrScheduler` for all. See [the
+simulation](docs/simulations.md#stocks-futures-options-and-warrants-three-classes).
+
+A send takes 16 to 53 ns on an Apple M1 Pro with up to 100,000 flows, without making the message. See
 [the measurements](docs/performance.md).
 
 ## More to read
 
 - [How it works](docs/how-it-works.md): the terms, deficit round robin, weights and virtual time, with references.
-- [Two classes, bandwidth and settings](docs/settings.md): `TwoClassScheduler`, `OutputLimit`, `RateLimit`, history,
+- [Classes, bandwidth and settings](docs/settings.md): `Scheduler`, `OutputLimit`, `RateLimit`, history,
   fading counts and all settings.
 - [Simulations](docs/simulations.md): how the schedulers compare, on several kinds of market data.
 - [Performance](docs/performance.md): what a send takes.
