@@ -38,6 +38,7 @@ jobs:
           build/quotepress_queue_simulation
           build/quotepress_warrant_simulation
           build/quotepress_two_class_simulation
+          build/quotepress_class_simulation
           build/quotepress_benchmark
 
   oldest:

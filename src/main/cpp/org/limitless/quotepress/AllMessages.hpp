@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -13,9 +14,11 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "org/limitless/quotepress/DrrScheduler.hpp"
+#include "org/limitless/quotepress/FlowClass.hpp"
 #include "org/limitless/quotepress/Message.hpp"
 
 namespace org::limitless::quotepress {
@@ -38,7 +41,7 @@ struct MessageRoom
  * A message is copied into its place. If the messages are in a log already, it is better to keep their positions, and
  * use a scheduler alone.
  *
- * @tparam AnyScheduler DrrScheduler, ExactDrrScheduler or WheelScheduler
+ * @tparam AnyScheduler DrrScheduler, ExactDrrScheduler, WheelScheduler or a Scheduler
  */
 template<typename AnyScheduler = DrrScheduler>
 class AllMessages
@@ -57,24 +60,14 @@ class AllMessages
     template<typename... Others>
     AllMessages(const std::size_t keyCount, const std::size_t largest, const MessageRoom& room,
                 const Settings& settings = {}, const Others&... others) :
-      m_scheduler(keyCount, settings, others...),
-      m_queues(keyCount),
-      m_room(room),
-      m_largest(largest),
-      m_stride((largest + 63) / 64 * 64)
-    {
-        if (largest == 0 || largest > MAX_MESSAGE_SIZE)
-        {
-            throw std::invalid_argument("the largest size is out of range");
-        }
-        if (room.messages == 0 || room.perKey == 0 || room.messages >= NONE ||
-            m_stride > std::numeric_limits<std::size_t>::max() / room.messages)
-        {
-            throw std::invalid_argument("the room is out of range");
-        }
-        m_places.reserve(room.messages);
-        m_bytes = std::make_unique_for_overwrite<std::byte[]>(room.messages * m_stride);
-    }
+      AllMessages(AnyScheduler(keyCount, settings, others...), keyCount, largest, room)
+    {}
+
+    /** For a Scheduler, whose flows are in classes. */
+    AllMessages(const std::vector<FlowClass>& classes, const std::size_t largest, const MessageRoom& room)
+        requires std::constructible_from<AnyScheduler, const std::vector<FlowClass>&>
+      : AllMessages(AnyScheduler(classes), flowsIn(classes), largest, room)
+    {}
 
     /**
      * Copies a message to the end of its flow's queue.
@@ -221,6 +214,12 @@ class AllMessages
         m_scheduler.setWeights(weights);
     }
 
+    /** The same for one class of a Scheduler, by its number: see Scheduler::setWeights(). */
+    void setWeights(const std::size_t number, const std::vector<double>& weights)
+    {
+        m_scheduler.setWeights(number, weights);
+    }
+
     /** Lets the counts so far weigh less: see Popularity::fade(). */
     void fade(const double factor)
     {
@@ -232,7 +231,34 @@ class AllMessages
         return m_scheduler.popularity();
     }
 
+    /** Of one class of a Scheduler, by its number: see Scheduler::popularity(). */
+    [[nodiscard]] const Popularity& popularity(const std::size_t number) const
+    {
+        return m_scheduler.popularity(number);
+    }
+
   private:
+    AllMessages(AnyScheduler&& scheduler, const std::size_t keyCount, const std::size_t largest,
+                const MessageRoom& room) :
+      m_scheduler(std::move(scheduler)),
+      m_queues(keyCount),
+      m_room(room),
+      m_largest(largest),
+      m_stride((largest + 63) / 64 * 64)
+    {
+        if (largest == 0 || largest > MAX_MESSAGE_SIZE)
+        {
+            throw std::invalid_argument("the largest size is out of range");
+        }
+        if (room.messages == 0 || room.perKey == 0 || room.messages >= NONE ||
+            m_stride > std::numeric_limits<std::size_t>::max() / room.messages)
+        {
+            throw std::invalid_argument("the room is out of range");
+        }
+        m_places.reserve(room.messages);
+        m_bytes = std::make_unique_for_overwrite<std::byte[]>(room.messages * m_stride);
+    }
+
     static constexpr std::uint32_t NONE = std::numeric_limits<std::uint32_t>::max();
     /** Whether the scheduler has to know what a message costs before it is sent. */
     static constexpr bool IS_ANNOUNCED = requires(AnyScheduler& scheduler) { scheduler.announce(0, 1.0); };

@@ -253,5 +253,36 @@ milliseconds. They are of all that was measured with seeds 1 to 4, for which the
   one of the weighted schedulers for all.
 - With 8 market makers, more is merged, and the warrants' longest wait is up to 19 % longer.
 
+## Stocks, futures, options and warrants: three classes
+
+`quotepress_class_simulation [seed [part]]` has 1,000 stocks with 30,000 changes a second and 20 futures with 5,000, all
+of which are sent, and 10,000 options and 60,000 warrants, of which only the latest is. When it is busy, 25,000 options
+and 300,000 warrants change in a second, many at once.
+
+When it is busy, the p99 of the latency in milliseconds, of all that was measured with seeds 1 to 4:
+
+| Stocks / futures / options / warrants, at messages a second | 50,000 | 100,000 | 200,000 |
+|---|---|---|---|
+| One round robin | 10,638 / 11,735 / 537 / 539 | 5,454 / 8,335 / 206 / 206 | 1,733 / 2,547 / 68 / 68 |
+| One `WheelScheduler` | 2,774 / 2.3 / 2,003 / 2,018 | 24 / 0.39 / 410 / 413 | 3.5 / 0.09 / 96 / 98 |
+| One `DrrScheduler` | 2,273 / 198 / 1,876 / 1,890 | 131 / 103 / 362 / 361 | 50 / 47 / 82 / 84 |
+| Two classes, 80 % for stocks and futures | 0.49 / 0.41 / 2,031 / 2,015 | 0.05 / 0.05 / 357 / 358 | 0.02 / 0.02 / 81 / 83 |
+| The same, 50 % | 7,555 / 27 / 1,196 / 1,210 | 0.16 / 0.15 / 357 / 358 | 0.03 / 0.03 / 81 / 83 |
+| Two classes, 80 % for stocks, futures and options | 314 / 41 / 552 / 2,953 | 11 / 9.4 / 28 / 599 | 4.0 / 3.9 / 5.8 / 97 |
+| **Three classes, 75, 15 and 10 %** | 1.8 / 0.61 / 305 / 4,000 | 0.05 / 0.05 / 29 / 576 | 0.02 / 0.02 / 8.5 / 97 |
+| Three classes, 75, 20 and 5 % | 1.8 / 0.61 / 192 / 5,321 | 0.05 / 0.05 / 19 / 595 | 0.02 / 0.02 / 6.1 / 97 |
+
+- **Stocks and futures need a class of their own**, away from what is quoted. With that, their p99 is 0.05 ms at
+  100,000 messages a second, instead of 24 ms or more for the stocks with one scheduler for all.
+- **A third class is for the options.** Together with the warrants, they wait as long as those do. By themselves, their
+  p99 is about a tenth of that at 100,000 messages a second. The warrants pay for it, with a p99 that is 1.2 to 2 times
+  as high.
+- Options that are weighted together with the stocks make these wait: up to 200 times as long at 100,000 messages a
+  second.
+- The shares have to suit the load. At 50,000 messages a second, stocks and futures need 70 %. With 75 % the p99 of the
+  stocks is higher than with 80 %, and with 50 % their queues grow.
+- An option or a warrant whose update waits when it trades is sent soon with 75, 15 and 10 %: the p99 is at most 0.23 ms,
+  instead of 71 to 1,942 ms with one of the weighted schedulers for all.
+
 The simulations do not cover `OutputLimit` and `RateLimit`. A test runs all three parts together.
 These are synthetic flows, not recorded ones. Try it on your own before relying on a setting.

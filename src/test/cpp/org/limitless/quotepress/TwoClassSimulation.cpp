@@ -28,7 +28,7 @@
 
 #include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/Market.hpp"
-#include "org/limitless/quotepress/TwoClassScheduler.hpp"
+#include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace {
@@ -45,6 +45,12 @@ constexpr double WARRANT_TRADES = 20.0;
 constexpr double PHASE = 3.0;
 constexpr double WARM_UP = 1.0; // of each phase
 constexpr double DURATION = 12.0;
+
+/** The ordinary books are weighted, and the warrants take turns. */
+std::vector<FlowClass> twoClasses(const double share)
+{
+    return { { .flows = ORDINARY, .share = share }, { .flows = WARRANTS, .share = 1.0 - share, .isWeighted = false } };
+}
 
 /** What was found, of all seeds. The first of each two is in a calm market and the second in a busy one. */
 struct Found
@@ -269,13 +275,10 @@ int main(const int argumentCount, const char* const* const arguments)
         show("one, wheel", seeds, marketMakers, sendRate, [] { return WheelScheduler(BOOKS); });
         show("one, DRR", seeds, marketMakers, sendRate, [] { return DrrScheduler(BOOKS); });
         show("one, DRR, 64 rounds", seeds, marketMakers, sendRate, [] { return DrrScheduler(BOOKS, {}, 64); });
-        show("two classes, 80 %", seeds, marketMakers, sendRate,
-             [] { return TwoClassScheduler<>(ORDINARY, WARRANTS, 0.8); });
+        show("two classes, 80 %", seeds, marketMakers, sendRate, [] { return Scheduler<>(twoClasses(0.8)); });
         show("two, 80 %, wheel", seeds, marketMakers, sendRate,
-             [] { return TwoClassScheduler<WheelScheduler>(ORDINARY, WARRANTS, 0.8); });
-        show("two classes, 95 %", seeds, marketMakers, sendRate,
-             [] { return TwoClassScheduler<>(ORDINARY, WARRANTS, 0.95); });
-        show("two classes, 50 %", seeds, marketMakers, sendRate,
-             [] { return TwoClassScheduler<>(ORDINARY, WARRANTS, 0.5); });
+             [] { return Scheduler<WheelScheduler>(twoClasses(0.8)); });
+        show("two classes, 95 %", seeds, marketMakers, sendRate, [] { return Scheduler<>(twoClasses(0.95)); });
+        show("two classes, 50 %", seeds, marketMakers, sendRate, [] { return Scheduler<>(twoClasses(0.5)); });
     }
 }

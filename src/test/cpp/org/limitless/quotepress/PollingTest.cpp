@@ -18,7 +18,7 @@
 
 #include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/RoundRobin.hpp"
-#include "org/limitless/quotepress/TwoClassScheduler.hpp"
+#include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace org::limitless::quotepress {
@@ -430,9 +430,10 @@ class Callback : public testing::Test
 
     static AnyScheduler make()
     {
-        if constexpr (std::is_same_v<AnyScheduler, TwoClassScheduler<>>)
+        if constexpr (std::is_same_v<AnyScheduler, Scheduler<>>)
         {
-            return AnyScheduler(KEYS / 2, KEYS / 2, 0.6);
+            return AnyScheduler(
+                { { .flows = KEYS / 2, .share = 0.6 }, { .flows = KEYS / 2, .share = 0.4, .isWeighted = false } });
         }
         else
         {
@@ -486,7 +487,7 @@ class Callback : public testing::Test
     }
 };
 
-using AllSchedulers = testing::Types<WheelScheduler, DrrScheduler, RoundRobin, TwoClassScheduler<>>;
+using AllSchedulers = testing::Types<WheelScheduler, DrrScheduler, RoundRobin, Scheduler<>>;
 TYPED_TEST_SUITE(Callback, AllSchedulers);
 
 TYPED_TEST(Callback, WhatIsScheduledAfterUnschedulingIsKept)

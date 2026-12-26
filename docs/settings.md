@@ -1,24 +1,33 @@
-# Two classes, bandwidth and settings
+# Classes, bandwidth and settings
 
 [Back to the readme](../README.md)
 
-## Two classes
+## Classes
 
-`TwoClassScheduler` gives each of two classes a fixed share of the bandwidth, by DRR with the classes as its two flows:
-each class has a quantum, of less than a message, and a deficit counter. Within the classes, the first flows are
-weighted by their counts, with `DrrScheduler` or another. The others take turns, one message each, so how long one waits
-depends on how many there are and not on how often they change. What a class does not use, the other gets.
+`Scheduler` gives each class a fixed share of the bandwidth, by DRR with the classes as its flows: each class has a
+quantum, of less than a message, and a deficit counter. Within a class, the flows are weighted by their counts, with
+`DrrScheduler` or `WheelScheduler`, or as given. Or they take turns, one message each, so how long one waits depends on
+how many there are and not on how often they change.
 
 ```cpp
-TwoClassScheduler<> scheduler(1'000, 60'000, 0.8); // flows 0 to 999 are weighted, and have 80 % while all wait
+Scheduler scheduler({
+    { .flows = 1'000, .share = 80 },                       // flows 0 to 999 are weighted, and have 80 % while all wait
+    { .flows = 60'000, .share = 20, .isWeighted = false }, // 1,000 to 60,999 take turns
+});
 
 scheduler.schedule(key);
 scheduler.count(key); // of those that take turns, one that waits then goes before the ones that were not counted
+scheduler.setWeights(0, weights); // of the first class
 ```
 
-- Make the share of the weighted class larger than what it needs. If it is smaller, its queues grow.
+- Only the proportions of the shares matter. Each must be at least a thousandth of all.
+- What a class does not use, the others get in proportion to their shares. It is not saved up.
+- The number of flows of a class is fixed, but those that have nothing to send cost only memory. Leave room for new
+  ones.
 - With only the latest message kept for the flows that take turns, more changes of them are merged and none waits
   longer.
+- Each weighted class has its own `settings`, counts and rebalances. `popularity` takes the number of the class.
+- `ExactDrrScheduler` cannot be used in it, as that has to be told what messages cost before they are sent.
 
 ## Bandwidth
 

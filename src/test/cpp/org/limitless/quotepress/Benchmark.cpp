@@ -17,6 +17,7 @@
 #include "org/limitless/quotepress/AllMessages.hpp"
 #include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/LatestMessages.hpp"
+#include "org/limitless/quotepress/Scheduler.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
 namespace {
@@ -121,8 +122,8 @@ void compareMessages(std::int64_t& sum)
 
 int main()
 {
-    std::printf("%8s %8s %14s %14s %14s %14s %14s %14s\n", "keys", "buckets", "by wheel", "by DRR", "by fixed DRR",
-                "waits already", "count", "rebalance");
+    std::printf("%8s %8s %14s %14s %14s %14s %14s %14s %14s %14s\n", "keys", "buckets", "by wheel", "by DRR",
+                "by fixed DRR", "one class", "three classes", "waits already", "count", "rebalance");
     std::int64_t sum = 0;
     for (const std::size_t keys : { 1'000u, 10'000u, 100'000u, 1'000'000u })
     {
@@ -175,13 +176,19 @@ int main()
             };
             const double byDrr = sendBy(DrrScheduler(keys, { .buckets = buckets }));
             const double byFixedDrr = sendBy(FixedDrrScheduler(keys, { .buckets = buckets }, 16, 1.0));
+            const Settings settings{ .buckets = buckets };
+            const double byOneClass = sendBy(Scheduler({ { .flows = keys, .settings = settings } }));
+            const double byThree =
+                sendBy(Scheduler({ { .flows = keys / 10, .share = 0.75, .settings = settings },
+                                   { .flows = keys / 5, .share = 0.15, .isWeighted = false },
+                                   { .flows = keys - keys / 10 - keys / 5, .share = 0.10, .isWeighted = false } }));
             const double again = nanosOf(
                 500'000, [&](const int i) { sum += scheduler.schedule(keyAt(static_cast<std::uint64_t>(i))) ? 1 : 0; });
             const double count =
                 nanosOf(500'000, [&](const int i) { scheduler.count(keyAt(static_cast<std::uint64_t>(i))); });
             const double rebalance = nanosOf(2'000, [&](int) { scheduler.rebalance(); });
-            std::printf("%8zu %8u %11.1f ns %11.1f ns %11.1f ns %11.1f ns %11.1f ns %11.0f ns\n", keys, buckets,
-                        byWheel, byDrr, byFixedDrr, again, count, rebalance);
+            std::printf("%8zu %8u %11.1f ns %11.1f ns %11.1f ns %11.1f ns %11.1f ns %11.1f ns %11.1f ns %11.0f ns\n",
+                        keys, buckets, byWheel, byDrr, byFixedDrr, byOneClass, byThree, again, count, rebalance);
         }
     }
     compareMessages(sum);

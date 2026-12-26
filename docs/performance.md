@@ -4,20 +4,20 @@
 
 `quotepress_benchmark` on an Apple M1 Pro, median of three times nine runs, while all flows wait:
 
-| Flows | Buckets | Send, `WheelScheduler` | Send, `DrrScheduler` | Send, `FixedDrrScheduler` | Schedule a flow that waits | Count | Rebalance |
-|---|---|---|---|---|---|---|---|
-| 1,000 | 2 | 35 ns | 31 ns | 26 ns | 1.1 ns | 8 ns | 3.9 µs |
-| 1,000 | 10 | 35 ns | 27 ns | 15 ns | 1.1 ns | 8 ns | 3.9 µs |
-| 1,000 | 20 | 34 ns | 27 ns | 16 ns | 1.1 ns | 8 ns | 4.1 µs |
-| 10,000 | 2 | 42 ns | 39 ns | 36 ns | 1.2 ns | 6 ns | 3.8 µs |
-| 10,000 | 10 | 39 ns | 28 ns | 22 ns | 1.2 ns | 7 ns | 3.9 µs |
-| 10,000 | 20 | 38 ns | 26 ns | 20 ns | 1.2 ns | 7 ns | 4.0 µs |
-| 100,000 | 2 | 49 ns | 44 ns | 41 ns | 1.2 ns | 6 ns | 3.9 µs |
-| 100,000 | 10 | 45 ns | 34 ns | 30 ns | 1.2 ns | 6 ns | 3.9 µs |
-| 100,000 | 20 | 43 ns | 26 ns | 20 ns | 1.2 ns | 6 ns | 4.0 µs |
-| 1,000,000 | 2 | 215 ns | 84 ns | 81 ns | 4.9 ns | 19 ns | 3.8 µs |
-| 1,000,000 | 10 | 146 ns | 86 ns | 84 ns | 4.8 ns | 19 ns | 3.9 µs |
-| 1,000,000 | 20 | 103 ns | 53 ns | 42 ns | 4.7 ns | 22 ns | 4.0 µs |
+| Flows | Buckets | Send, `WheelScheduler` | Send, `DrrScheduler` | Send, `FixedDrrScheduler` | Send, `Scheduler`, one class | Send, `Scheduler`, three classes | Schedule a flow that waits | Count | Rebalance |
+|---|---|---|---|---|---|---|---|---|---|
+| 1,000 | 2 | 34 ns | 30 ns | 26 ns | 40 ns | 33 ns | 1.0 ns | 8 ns | 3.9 µs |
+| 1,000 | 10 | 34 ns | 27 ns | 16 ns | 38 ns | 32 ns | 1.0 ns | 8 ns | 3.9 µs |
+| 1,000 | 20 | 35 ns | 27 ns | 16 ns | 38 ns | 32 ns | 1.0 ns | 8 ns | 4.1 µs |
+| 10,000 | 2 | 42 ns | 40 ns | 35 ns | 48 ns | 34 ns | 1.3 ns | 7 ns | 3.8 µs |
+| 10,000 | 10 | 39 ns | 28 ns | 22 ns | 36 ns | 30 ns | 1.3 ns | 7 ns | 3.9 µs |
+| 10,000 | 20 | 39 ns | 27 ns | 20 ns | 36 ns | 32 ns | 1.3 ns | 7 ns | 4.0 µs |
+| 100,000 | 2 | 52 ns | 46 ns | 40 ns | 50 ns | 41 ns | 1.4 ns | 7 ns | 3.9 µs |
+| 100,000 | 10 | 45 ns | 34 ns | 29 ns | 40 ns | 35 ns | 1.4 ns | 7 ns | 3.9 µs |
+| 100,000 | 20 | 42 ns | 26 ns | 20 ns | 35 ns | 35 ns | 1.4 ns | 7 ns | 4.0 µs |
+| 1,000,000 | 2 | 221 ns | 87 ns | 80 ns | 91 ns | 45 ns | 7.9 ns | 21 ns | 3.8 µs |
+| 1,000,000 | 10 | 148 ns | 93 ns | 88 ns | 100 ns | 37 ns | 7.9 ns | 22 ns | 3.9 µs |
+| 1,000,000 | 20 | 110 ns | 61 ns | 47 ns | 66 ns | 38 ns | 7.9 ns | 26 ns | 4.0 µs |
 
 A send is a `poll` of one flow that has more to send, without making a message. The flows are in random order, and the
 time is taken after three sends per flow. The wheel takes time because it moves flows between its levels, and varies
@@ -26,6 +26,10 @@ with memory as much as with buckets. DRR passes over flows that are in debt, so 
 
 `FixedDrrScheduler` passes over as many, but does not keep track of the largest cost. Most of what it saves is not that
 work: its code is small enough here that the compiler puts it in line. In another program that can differ.
+
+`Scheduler` with one class is weighted by `DrrScheduler`, so the difference between the two is what the classes cost:
+about 5 to 11 ns. With three classes, a tenth of the flows are weighted, with 75 % of the bandwidth, and the others take
+turns, which is faster.
 
 In `DrrScheduler`, a flow that is unscheduled leaves a hole in the active list. If at least as many are unscheduled as
 there are flows before the list has gone round, one `schedule` has to close the holes. That took 3 µs with 1,000 flows,
