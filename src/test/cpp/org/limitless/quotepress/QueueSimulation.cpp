@@ -42,23 +42,20 @@ struct Queued
     double size;
 };
 
-struct Delays
+struct Latencies // in average messages
 {
-    double mean = 0.0;
-    double most = 0.0; // of 99 %
+    Percentiles percentiles;
     double longest = 0.0;
 };
 
-Delays delaysOf(std::vector<double>& delays)
+Latencies latenciesOf(std::vector<double> values)
 {
-    if (delays.empty())
+    for (double& value : values)
     {
-        return {};
+        value /= AVERAGE;
     }
-    std::ranges::sort(delays);
-    const double sum = std::accumulate(delays.begin(), delays.end(), 0.0);
-    return { sum / static_cast<double>(delays.size()) / AVERAGE, delays[delays.size() * 99 / 100] / AVERAGE,
-             delays.back() / AVERAGE };
+    const double longest = values.empty() ? 0.0 : *std::ranges::max_element(values);
+    return { percentilesOf(std::move(values)), longest };
 }
 
 double sizeFrom(Random& random)
@@ -175,7 +172,7 @@ void showIsolation(const char* const name, const std::uint64_t seed, const Key o
         announce(scheduler, key, queues[key]);
         scheduler.schedule(key);
     }
-    std::vector<double> delays;
+    std::vector<double> latencies;
     double now = 0.0;
     for (int i = 0; i < 1'000'000; ++i)
     {
@@ -192,15 +189,15 @@ void showIsolation(const char* const name, const std::uint64_t seed, const Key o
         now += message.size;
         if (key < POPULAR)
         {
-            delays.push_back(now - message.since);
+            latencies.push_back(now - message.since);
         }
         else
         {
             queues[key].push_back({ now, sizeFrom(random) });
         }
     }
-    const auto found = delaysOf(delays);
-    std::printf("%-18s %14.0f %14.0f %14.0f\n", name, found.mean, found.most, found.longest);
+    const auto [found, longest] = latenciesOf(std::move(latencies));
+    std::printf("%-18s %10.1f %10.1f %10.1f %10.0f\n", name, found.p50, found.p99, found.p999, longest);
 }
 
 template<typename AnyScheduler>
@@ -268,10 +265,10 @@ void showMarket(const char* const name, const std::uint64_t seed, const double l
         const bool isPopular = rankOf(key, message.since / AVERAGE) < POPULAR;
         (isPopular ? popular : others).push_back(now * AVERAGE - message.since);
     }
-    const auto ofPopular = delaysOf(popular);
-    const auto ofOthers = delaysOf(others);
-    std::printf("%-18s %10.1f %8.0f %8.0f %12.1f %8.0f %8.0f\n", name, ofPopular.mean, ofPopular.most,
-                ofPopular.longest, ofOthers.mean, ofOthers.most, ofOthers.longest);
+    const auto [ofPopular, longestPopular] = latenciesOf(std::move(popular));
+    const auto [ofOthers, longestOther] = latenciesOf(std::move(others));
+    std::printf("%-18s %8.1f %8.1f %8.1f %8.0f   %8.1f %8.1f %8.1f %8.0f\n", name, ofPopular.p50, ofPopular.p99,
+                ofPopular.p999, longestPopular, ofOthers.p50, ofOthers.p99, ofOthers.p999, longestOther);
 }
 
 template<typename Show>
@@ -306,8 +303,8 @@ int main(const int argumentCount, const char* const* const arguments)
         }
         if (part == 0 || part == 2)
         {
-            std::printf("\nIsolation, %u others wait\n%-18s %14s %14s %14s\n", others, "", "mean latency", "99 %",
-                        "longest");
+            std::printf("\nIsolation, %u others wait, latency\n%-18s %10s %10s %10s %10s\n", others, "", "p50", "p99",
+                        "p99.9", "longest");
             forEach([&](const char* const name, auto scheduler) {
                 showIsolation(name, seed, others, std::move(scheduler));
             });
@@ -317,8 +314,9 @@ int main(const int argumentCount, const char* const* const arguments)
     {
         for (const auto& [load, burstEvery] : { std::pair{ 0.7, 0.0 }, std::pair{ 0.95, 0.0 }, std::pair{ 0.7, 1e4 } })
         {
-            std::printf("\nMarket, load %.2f%s\n%-18s %28s %30s\n", load, burstEvery > 0.0 ? " and bursts" : "", "",
-                        "popular: mean, 99 %, longest", "others: mean, 99 %, longest");
+            std::printf("\nMarket, load %.2f%s, latency\n%-18s %35s   %35s\n", load,
+                        burstEvery > 0.0 ? " and bursts" : "", "", "popular: p50, p99, p99.9, longest",
+                        "others: p50, p99, p99.9, longest");
             forEach([&](const char* const name, auto scheduler) {
                 showMarket(name, seed, load, burstEvery, std::move(scheduler));
             });

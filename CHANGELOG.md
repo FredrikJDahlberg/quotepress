@@ -8,7 +8,9 @@
   there were 10. Before, each bucket had about half of the counts left. The most popular flows are told apart better,
   so their latency is lower.
 - `quotepress_simulation` can take how much each flow changes and trades from a file.
-- `quotepress_simulation` shows latencies as p50, p99 and p99.9 instead of means.
+- The simulations show latencies as p50, p99 and p99.9 instead of means. Those of warrants and of two classes take a
+  range of seeds, such as `1-8`.
+- The simulation of warrants has far fewer trades: 100 a day for the most popular, and none for half of them.
 - An example, `examples/prices.cpp`.
 - The readme is shorter, and the rest of it is in `docs`.
 

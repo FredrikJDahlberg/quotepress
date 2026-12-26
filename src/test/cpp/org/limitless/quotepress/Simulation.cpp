@@ -9,8 +9,8 @@
 //
 // Latency is for how long the receivers had lacked a newer update of the key when it traded; 0 if they had the latest.
 // It is shown as percentiles, first for the trades of the popular keys, then for all: most are short and a few
-// very long, which a mean hides. "Longest wait" is the longest that any key's update waited. "Merged" is the share of all
-// updates that were never sent by themselves, and "popular" that of the popular keys' updates.
+// very long, which a mean hides. "Longest wait" is the longest that any key's update waited. "Merged" is the share of
+// all updates that were never sent by themselves, and "popular" that of the popular keys' updates.
 
 #include <algorithm>
 #include <cmath>
@@ -48,28 +48,6 @@ struct Update // the latest of a key
     double since; // when the oldest update that it stands for arrived
     double size;
 };
-
-struct Percentiles // NaN if there were no trades
-{
-    double p50 = 0.0;
-    double p99 = 0.0;
-    double p999 = 0.0;
-};
-
-/** Of a percentile, at least that share of the values are no higher. */
-Percentiles percentilesOf(std::vector<double> values)
-{
-    if (values.empty())
-    {
-        constexpr double NONE = std::numeric_limits<double>::quiet_NaN();
-        return { NONE, NONE, NONE };
-    }
-    std::ranges::sort(values);
-    const auto at = [&](const std::size_t perMille) {
-        return values[(values.size() * perMille + 999) / 1'000 - 1];
-    };
-    return { at(500), at(990), at(999) };
-}
 
 struct Outcome
 {
@@ -236,8 +214,8 @@ void show(const std::string& first, const std::string& name, const Outcome& outc
 {
     const auto& [popular, all, longestWait, merged, mergedPopular] = outcome;
     std::printf("%-10s %-24s %8.1f %8.1f %8.1f %8.1f %8.1f %8.1f %12.0f %8.1f %% %8.1f %%\n", first.c_str(),
-                name.c_str(), popular.p50, popular.p99, popular.p999, all.p50, all.p99, all.p999, longestWait, 100.0 * merged,
-                100.0 * mergedPopular);
+                name.c_str(), popular.p50, popular.p99, popular.p999, all.p50, all.p99, all.p999, longestWait,
+                100.0 * merged, 100.0 * mergedPopular);
 }
 
 void header(const std::string& title, const char* const first)
@@ -272,13 +250,10 @@ void simulateMeasured(Market market, const std::uint64_t seed, const double send
                    Way{ "limits 10, 100", { .limits = { 10, 100 } } }, Way{ "square root, 20", { .exponent = 0.5 } } })
             {
                 show(text, name,
-                     simulate(market,
-                              { .load = load,
-                                .duration = 1.5 * sends,
-                                .warmUp = 0.5 * sends,
-                                .history = {},
-                                .seed = seed },
-                              settings));
+                     simulate(
+                         market,
+                         { .load = load, .duration = 1.5 * sends, .warmUp = 0.5 * sends, .history = {}, .seed = seed },
+                         settings));
             }
         }
     }
@@ -310,7 +285,8 @@ int main(const int argumentCount, const char* const* const arguments)
                                  { "root, limits 10, 100", { .limits = { 10, 100 }, .exponent = 0.5 } } };
     // By factor and from the past day are filled in for each market.
 
-    std::printf("%zu keys. Latencies and waits are in sends. A lone number after a way is that of its buckets.\n", KEYS);
+    std::printf("%zu keys. Latencies and waits are in sends. A lone number after a way is that of its buckets.\n",
+                KEYS);
     for (const auto& market : markets)
     {
         // Those that 12,000 trades would give, which is what there is midway.

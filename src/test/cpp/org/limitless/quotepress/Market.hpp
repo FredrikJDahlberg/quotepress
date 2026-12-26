@@ -70,8 +70,8 @@ class Keys
 struct Market
 {
     std::string name;
-    std::vector<double> trades; // each key's share
-    std::size_t popular = 0;    // the first so many dominate
+    std::vector<double> trades;       // each key's share
+    std::size_t popular = 0;          // the first so many dominate
     std::vector<double> updates = {}; // each key's share, if measured
     double tradesPerUpdate = 0.0;     // if measured
 };
@@ -96,8 +96,8 @@ inline Market concentrated(std::string name, const std::size_t top, const double
 }
 
 /**
- * A market that was measured: a file with the line "updates,trades", and then a line with both numbers for each key. The
- * most traded keys come first.
+ * A market that was measured: a file with the line "updates,trades", and then a line with both numbers for each key.
+ * The most traded keys come first.
  *
  * @throws std::runtime_error if it cannot be read
  */
@@ -140,11 +140,44 @@ inline Market measured(const std::string& path)
     return market;
 }
 
-/** The mean, or NaN of nothing. */
-inline double meanOf(const std::vector<double>& values)
+struct Percentiles // NaN of nothing
 {
-    return std::accumulate(values.begin(), values.end(), 0.0) / static_cast<double>(values.size());
+    double p50 = 0.0;
+    double p90 = 0.0;
+    double p99 = 0.0;
+    double p999 = 0.0;
+};
+
+/** Of a percentile, at least that share of the values are no higher. */
+inline Percentiles percentilesOf(std::vector<double> values)
+{
+    if (values.empty())
+    {
+        constexpr double NONE = std::numeric_limits<double>::quiet_NaN();
+        return { NONE, NONE, NONE, NONE };
+    }
+    std::ranges::sort(values);
+    const auto at = [&](const std::size_t perMille) { return values[(values.size() * perMille + 999) / 1'000 - 1]; };
+    return { at(500), at(900), at(990), at(999) };
 }
+
+/** The seeds of the runs whose values are put together: a number, or a range such as 1-8. */
+struct Seeds
+{
+    std::uint64_t first = 1;
+    std::uint64_t last = 1;
+
+    explicit Seeds(const std::string& text)
+    {
+        const auto dash = text.find('-');
+        first = std::stoull(text.substr(0, dash));
+        last = dash == std::string::npos ? first : std::stoull(text.substr(dash + 1));
+        if (last < first)
+        {
+            throw std::invalid_argument("The last seed is before the first: " + text);
+        }
+    }
+};
 
 /** What the schedulers are compared with: the keys take turns in the order they came, and counting changes nothing. */
 class FirstCome : public RoundRobin
