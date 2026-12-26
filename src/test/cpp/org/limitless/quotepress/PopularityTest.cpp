@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace org::limitless::quotepress {
@@ -316,6 +317,19 @@ TEST(Popularity, RejectsBadWeights)
     EXPECT_THROW(Popularity(2, { .weights = { 1 } }), std::invalid_argument);
     EXPECT_THROW(Popularity(2, { .weights = { 1, 0 } }), std::invalid_argument);
     EXPECT_THROW(Popularity(2, { .weights = { 1, 1 }, .limits = { 10 } }), std::invalid_argument);
+    const auto complaintAbout = [](const std::vector<double>& weights) -> std::string {
+        try
+        {
+            Popularity(3, { .weights = weights });
+        }
+        catch (const std::invalid_argument& error)
+        {
+            return error.what();
+        }
+        return "";
+    };
+    EXPECT_NE(complaintAbout({ 50, 50 }).find("2 were given for 3 flows"), std::string::npos);
+    EXPECT_NE(complaintAbout({ 50, 0, 50 }).find("flow 1"), std::string::npos);
     Popularity popularity(2, { .weights = { 3, 1 } });
     for (const double bad : { 0.0, -1.0, std::nan(""), std::numeric_limits<double>::infinity() })
     {

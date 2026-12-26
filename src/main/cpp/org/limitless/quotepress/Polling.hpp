@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <cstddef>
 #include <limits>
 #include <span>
@@ -18,7 +19,7 @@ namespace org::limitless::quotepress {
  * there is more to send, the flow goes last in its line, or with DrrScheduler stays first until its quantum is spent.
  * If it finds that the flow has nothing to send after all, it calls unschedule(key) and returns 0: the next flow is
  * then called at once, and nothing is charged. If it does both, the last counts. It must not call poll(), fill(),
- * front() or pop().
+ * front() or pop(), which an assert checks.
  *
  * The flow that a callback is called for keeps its place until the callback is done, so that it can be charged. What
  * the callback does with it is only noted, but isWaiting() and waiting() tell what will be.
@@ -38,6 +39,7 @@ class Polling
     template<typename Send>
     std::size_t poll(const std::size_t most, Send&& send)
     {
+        rebalanceIfDue();
         std::size_t sent = 0;
         while (sent < most)
         {
@@ -65,6 +67,7 @@ class Polling
     template<typename Write>
     std::size_t fill(const std::span<std::byte> output, Write&& write)
     {
+        rebalanceIfDue();
         std::size_t used = 0;
         const auto writeNext = [&](const Key key) {
             const auto left = output.subspan(used);
@@ -83,6 +86,12 @@ class Polling
     }
 
   protected:
+    /** Whether a callback is being called. */
+    [[nodiscard]] bool isSending() const noexcept
+    {
+        return m_sending != NONE;
+    }
+
     /**
      * To be called when a flow is scheduled that has a place already.
      *
@@ -170,6 +179,19 @@ class Polling
         Sending(const Sending&) = delete;
         Sending& operator=(const Sending&) = delete;
     };
+
+    void rebalanceIfDue()
+    {
+        auto& scheduler = static_cast<AnyScheduler&>(*this);
+        assert(!isSending() && "a callback must not call poll(), fill(), front() or pop()");
+        if constexpr (requires { scheduler.rebalance(); })
+        {
+            if (scheduler.isRebalanceDue() && scheduler.popularity().rebalancesItself())
+            {
+                scheduler.rebalance();
+            }
+        }
+    }
 
     template<typename Send>
     Result callNext(Send& send)

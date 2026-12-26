@@ -6,8 +6,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <span>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -43,6 +43,11 @@ struct Settings
     double exponent = 1.0;
     double growth = 0.1;        // a rebalance is due when the counts have grown by this share
     double historyPerKey = 100; // the counts are halved when they average more than this
+    /**
+     * Whether poll() and fill() rebalance when it is due, which takes some microseconds. If not, or with front() and
+     * pop(), the application has to: counts have little effect until then.
+     */
+    bool rebalancesItself = true;
 };
 
 /**
@@ -138,14 +143,21 @@ class Popularity
      * @throws std::invalid_argument unless there is one for each flow, from 1e-12 to 1e12, with at most 65,536
      * different ones. Then nothing has changed.
      */
-    void setWeights(const std::span<const double> weights)
+    void setWeights(const std::vector<double>& weights)
     {
-        if (weights.size() != m_counts.size() ||
-            !std::ranges::all_of(weights, [](const double weight) { return weight >= 1e-12 && weight <= 1e12; }))
+        if (weights.size() != m_counts.size())
         {
-            throw std::invalid_argument("there must be a weight above 0 for each flow");
+            throw std::invalid_argument("there must be a weight for each flow: " + std::to_string(weights.size()) +
+                                        " were given for " + std::to_string(m_counts.size()) + " flows");
         }
-        std::vector<double> different(weights.begin(), weights.end());
+        const auto bad =
+            std::ranges::find_if_not(weights, [](const double weight) { return weight >= 1e-12 && weight <= 1e12; });
+        if (bad != weights.end())
+        {
+            throw std::invalid_argument("the weight of flow " + std::to_string(bad - weights.begin()) +
+                                        " must be from 1e-12 to 1e12");
+        }
+        std::vector<double> different = weights;
         std::ranges::sort(different);
         different.erase(std::unique(different.begin(), different.end()), different.end());
         if (different.size() > MAX_WEIGHTS)
@@ -205,6 +217,12 @@ class Popularity
         ++to.keys;
         to.count += value;
         m_total += added;
+    }
+
+    /** Whether poll() and fill() do it when it is due. */
+    [[nodiscard]] bool rebalancesItself() const noexcept
+    {
+        return m_settings.rebalancesItself;
     }
 
     /** Whether the counts have grown enough since the last rebalance to be worth another. */

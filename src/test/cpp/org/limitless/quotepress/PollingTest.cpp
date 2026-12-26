@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -352,6 +353,32 @@ TYPED_TEST(Polled, FadingEvensOutTheShares)
     EXPECT_NEAR(shareOfTheFirst(), 0.5, 0.02);
 }
 
+TYPED_TEST(Polled, RebalancesItselfUnlessToldNotTo)
+{
+    for (const bool itself : { true, false })
+    {
+        TypeParam scheduler(2, { .rebalancesItself = itself });
+        scheduler.count(0, 1'000);
+        scheduler.schedule(0);
+        scheduler.schedule(1);
+        EXPECT_TRUE(scheduler.isRebalanceDue());
+        int ofTheFirst = 0;
+        scheduler.poll(1'000, [&](const Key key) {
+            ofTheFirst += key == 0 ? 1 : 0;
+            scheduler.schedule(key);
+            return 1;
+        });
+        EXPECT_EQ(scheduler.isRebalanceDue(), !itself);
+        EXPECT_EQ(ofTheFirst > 900, itself) << ofTheFirst;
+        EXPECT_EQ(ofTheFirst < 600, !itself) << ofTheFirst;
+
+        std::array<std::byte, 8> packet{};
+        scheduler.count(1, 1e6);
+        scheduler.fill(packet, [](Key, std::span<std::byte>) { return 8; });
+        EXPECT_EQ(scheduler.isRebalanceDue(), !itself);
+    }
+}
+
 // Such as for currencies, of which some matter more, but whose trades nobody sees.
 TYPED_TEST(Polled, SharesTheBytesByTheWeightsGiven)
 {
@@ -553,6 +580,22 @@ TYPED_TEST(Callback, MayScheduleAndUnscheduleInAnyOrder)
         }
     }
 }
+
+#ifndef NDEBUG
+
+TYPED_TEST(Callback, MistakesAreFoundByAsserts)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    auto scheduler = TestFixture::make();
+    EXPECT_DEATH(scheduler.schedule(TestFixture::KEYS), "no such flow");
+    EXPECT_DEATH(scheduler.count(TestFixture::KEYS), "no such flow");
+    EXPECT_DEATH(scheduler.pop(), "pop\\(\\) without front");
+    scheduler.schedule(0);
+    const auto once = [](Key) { return 1; };
+    EXPECT_DEATH(scheduler.poll(1, [&](Key) { return scheduler.poll(1, once); }), "must not call poll");
+}
+
+#endif
 
 } // namespace
 } // namespace org::limitless::quotepress

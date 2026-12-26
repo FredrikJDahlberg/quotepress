@@ -12,6 +12,77 @@ whatever the application counts, such as trades, or [is given](#weights-that-are
 
 A header-only C++20 library without dependencies.
 
+## Start here
+
+Four currency pairs share an output, and only the latest price of each matters:
+
+```cpp
+#include <cstdio>
+#include <span>
+
+#include "org/limitless/quotepress/LatestMessages.hpp"
+
+using namespace org::limitless::quotepress;
+
+enum : Key { EURUSD, USDJPY, GBPUSD, EURSEK, PAIRS }; // a flow is known by its Key, a number from 0 on
+
+int main()
+{
+    // For messages of up to 64 bytes. While all pairs have something to send, EURUSD gets 50 % of the bytes.
+    LatestMessages prices(PAIRS, 64, { .weights = { 50, 30, 15, 5 } });
+
+    // When a price changes. A newer one replaces one that waits.
+    const double price = 1.1742;
+    prices.offer(EURUSD, std::as_bytes(std::span(&price, 1)));
+
+    // Whenever the output has room: sends up to 16 messages, the one whose turn it is first.
+    prices.poll(16, [](const Message& message) {
+        std::printf("flow %u: %zu bytes\n", message.key, message.bytes.size()); // send it here
+        return message.bytes.size(); // what it cost, or 0 if it could not be sent: then it stays first
+    });
+}
+```
+
+What to use depends on what happens to a message while it waits:
+
+| You want | Use |
+|---|---|
+| Only the latest message of each flow | `LatestMessages` |
+| Every message, in order | `AllMessages` |
+| To write each message at its flow's turn, from data that you have. Nothing is copied | [A scheduler alone](#using-one): `WheelScheduler`, or `DrrScheduler` if flows have many messages waiting |
+
+And on how you know which flows matter:
+
+| You know | Do |
+|---|---|
+| How much each is to get | [Give weights](#weights-that-are-given), as above |
+| What makes one popular, such as trades | Leave out the weights, and call `count(key)` for each |
+
+### Add it to a project
+
+With CMake:
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(quotepress
+        GIT_REPOSITORY https://github.com/FredrikJDahlberg/quotepress.git
+        GIT_TAG        main) # better a commit, so that it changes only when you want it to
+FetchContent_MakeAvailable(quotepress)
+
+target_link_libraries(your_program PRIVATE quotepress::quotepress)
+```
+
+Or add `src/main/cpp` to the include path. It needs a compiler with C++20.
+
+### Good to know
+
+- **Build with asserts while you develop**, so without `NDEBUG`. They find a flow that does not exist, a `poll` inside a
+  callback and a `pop` without `front`. Without asserts these are undefined behavior, or send a message twice.
+- **A message must fit an empty packet.** `fill` stops at one that does not fit, as there may be room in the next.
+  If it returns 0 for an empty packet while `waiting()` is not 0, a message is too large, and holds up all others.
+- **One thread at a time.** Nothing is locked.
+- Memory is allocated when they are made and by `setWeights`, not while sending.
+
 ## Terms
 
 The terms are those of DRR, as [Shreedhar and Varghese](#references) published it:
@@ -23,7 +94,7 @@ The terms are those of DRR, as [Shreedhar and Varghese](#references) published i
 | Queue | The messages of a flow that wait. The application has them, or `AllMessages`; `LatestMessages` keeps only the last |
 | Active list | The flows that have something to send. `schedule` puts a flow on it, `unschedule` takes it off |
 | Round | One pass over the active list |
-| Weight | What a flow's share is in proportion to. It follows from the flow's `count` |
+| Weight | What a flow's share is in proportion to. It follows from the flow's `count`, or is given |
 | Quantum | What a flow may send more for each round, in proportion to its weight |
 | Deficit counter | What a flow may still send. Here it can go below 0: then the flow is in debt |
 | Cost | What a message takes from the deficit counter: its size, or whatever the callback returns |
@@ -57,7 +128,7 @@ the counter is above 0, and each message takes its cost from it. Then the next f
 
 It differs from DRR as [published](#references) in these ways:
 
-- **The weights change.** They follow the counts, such as of trades, instead of being set for each flow.
+- **The weights can change.** They follow the counts, such as of trades, unless they are given.
 - **A message is charged after it is sent**, as its size is known only then. So the deficit counter need not cover the
   whole message: it can go below 0, by less than one message, and the flow pays that back from its next quantums.
 - **A debt stays when the queue empties**, where DRR sets the counter to 0. Otherwise a flow with one message at a time
@@ -111,19 +182,15 @@ All of them have the same functions, but for `RoundRobin`, which has no weights 
 clock and know no rates: the same calls give the same result on a system of any speed. They are for one thread.
 
 ```cpp
-#include "org/limitless/quotepress/DrrScheduler.hpp"
+#include "org/limitless/quotepress/WheelScheduler.hpp"
 
 using namespace org::limitless::quotepress;
 
-DrrScheduler scheduler(keyCount);
+WheelScheduler scheduler(keyCount);
 
 states[key].apply(change);
 scheduler.schedule(key);             // it is active now; keeps its place if it was already
 scheduler.count(key);                // on whatever makes it popular
-if (scheduler.isRebalanceDue())      // often at first, seldom later
-{
-    scheduler.rebalance();
-}
 
 // Fills a packet with as many messages as there is room for, each written once.
 const std::size_t used = scheduler.fill(packet, [&](const Key key, const std::span<std::byte> left) -> std::size_t {
@@ -131,6 +198,10 @@ const std::size_t used = scheduler.fill(packet, [&](const Key key, const std::sp
     return state.messageSize() <= left.size() ? state.encode(left) : 0; // 0: no room, so it keeps its place
 });
 ```
+
+Counts take full effect at the next rebalance. `poll` and `fill` do that when the counts have grown by 10 %: often at
+first, seldom later. It takes about 4 µs. To choose the moment yourself, set `rebalancesItself` to `false` and call
+`rebalance` when `isRebalanceDue()`. That is also needed if you use only `front` and `pop`.
 
 `poll` is for any other output, such as one where room for each message is claimed first. It sends at most the given
 number, to leave time for input and other work:
@@ -159,7 +230,7 @@ enum : Key { EURUSD, USDJPY, GBPUSD, EURSEK };
 
 WheelScheduler scheduler(4, { .weights = { 50, 30, 15, 5 } });
 
-scheduler.setWeights(std::vector<double>{ 30, 50, 15, 5 }); // from now on, such as while Tokyo is open
+scheduler.setWeights({ 30, 50, 15, 5 }); // from now on, such as while Tokyo is open
 ```
 
 - Each flow gets its percentage of the bytes, or of whatever is charged, while all have something to send. What a flow
@@ -311,6 +382,7 @@ counted, such as at night.
 | `reserve` | 0.1 | A waiting flow is sent within about flows / reserve sends if costs are equal; with `WheelScheduler`, up to 1.5 times that while the counts change |
 | `exponent` | 1 | 1 shares by count, 0 treats all flows alike. 0.5 gives the freshest data on average, but merges more of the popular flows' |
 | `growth` | 0.1 | A rebalance is due when counts have grown by this share |
+| `rebalancesItself` | `true` | Whether `poll` and `fill` rebalance when it is due |
 | `historyPerKey` | 100 | Counts are halved when they average more than this |
 
 ## Simulation
@@ -536,7 +608,7 @@ cmake --build cmake-build-release --parallel
 ctest --test-dir cmake-build-release
 ```
 
-`-DQUOTEPRESS_SANITIZE=ON` adds the address and undefined behavior sanitizers. The tests fetch GoogleTest.
+`-DQUOTEPRESS_SANITIZE=ON` adds the address and undefined behavior sanitizers, and asserts. The tests fetch GoogleTest.
 
 ## References
 

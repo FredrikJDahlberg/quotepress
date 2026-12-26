@@ -1,10 +1,10 @@
 #pragma once
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -54,6 +54,7 @@ class WheelScheduler : public Polling<WheelScheduler>
      */
     bool schedule(const Key key)
     {
+        assert(key < m_popularity.keyCount() && "there is no such flow");
         auto& slot = m_wheel.extraOf(key);
         if (slot.isWaiting)
         {
@@ -97,6 +98,7 @@ class WheelScheduler : public Polling<WheelScheduler>
     /** The flow whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
     [[nodiscard]] std::optional<Key> front()
     {
+        assert(!isSending() && "a callback must not call poll(), fill(), front() or pop()");
         if (m_waiting == 0)
         {
             return std::nullopt;
@@ -112,6 +114,9 @@ class WheelScheduler : public Polling<WheelScheduler>
      */
     void pop(const double cost = 1.0)
     {
+        assert(!isSending() && "a callback must not call poll(), fill(), front() or pop()");
+        assert(m_wheel.extraOf(m_front).isWaiting && "pop() without front()");
+        assert(cost > 0.0 && "a message must cost something");
         auto& slot = m_wheel.extraOf(m_front);
         m_wheel.remove(m_front);
         slot.isWaiting = false;
@@ -130,6 +135,7 @@ class WheelScheduler : public Polling<WheelScheduler>
 
     [[nodiscard]] bool isWaiting(const Key key) const
     {
+        assert(key < m_popularity.keyCount() && "there is no such flow");
         return m_wheel.extraOf(key).isWaiting && !isLeaving(key);
     }
 
@@ -142,6 +148,7 @@ class WheelScheduler : public Polling<WheelScheduler>
     /** Counts whatever makes a flow popular. If that takes it to a higher bucket, its turn comes sooner. */
     void count(const Key key, const double amount = 1.0)
     {
+        assert(key < m_popularity.keyCount() && "there is no such flow");
         auto& slot = m_wheel.extraOf(key);
         const std::uint32_t before = m_popularity.bucketOfRange(slot.range);
         m_popularity.count(key, amount);
@@ -173,7 +180,7 @@ class WheelScheduler : public Polling<WheelScheduler>
      * Gives the flows these weights from now on, in place of the counts: see Popularity::setWeights(). What waits
      * keeps its turn.
      */
-    void setWeights(const std::span<const double> weights)
+    void setWeights(const std::vector<double>& weights)
     {
         m_popularity.setWeights(weights);
         takeWeights();

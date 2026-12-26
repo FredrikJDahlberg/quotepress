@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -61,6 +62,7 @@ class LatestMessages
      */
     bool offer(const Key key, const std::span<const std::byte> bytes)
     {
+        assert(key < m_sizes.size() && "there is no such flow");
         checkSize(bytes.size());
         if (!bytes.empty())
         {
@@ -138,6 +140,7 @@ class LatestMessages
      */
     [[nodiscard]] std::uint64_t replacedOf(const Key key) const
     {
+        assert(key < m_sizes.size() && "there is no such flow");
         return m_replacedOf[key];
     }
 
@@ -163,7 +166,7 @@ class LatestMessages
     }
 
     /** Gives the flows these weights from now on, in place of the counts: see Popularity::setWeights(). */
-    void setWeights(const std::span<const double> weights)
+    void setWeights(const std::vector<double>& weights)
     {
         m_scheduler.setWeights(weights);
     }

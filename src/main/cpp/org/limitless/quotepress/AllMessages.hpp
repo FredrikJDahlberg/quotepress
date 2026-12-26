@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -95,6 +96,7 @@ class AllMessages
     template<typename Write>
     [[nodiscard]] bool write(const Key key, Write&& write)
     {
+        assert(key < m_queues.size() && "there is no such flow");
         auto& queue = m_queues[key];
         if (m_messages == m_room.messages || queue.size >= m_room.perKey)
         {
@@ -141,6 +143,7 @@ class AllMessages
      */
     void pop(const double cost = 1.0)
     {
+        assert(m_queues[m_front].size != 0 && "pop() without front()");
         removeFirstOf(m_front);
         m_scheduler.pop(cost);
         if (m_queues[m_front].size != 0)
@@ -182,6 +185,7 @@ class AllMessages
     /** How many messages of a flow wait. */
     [[nodiscard]] std::size_t waitingOf(const Key key) const
     {
+        assert(key < m_queues.size() && "there is no such flow");
         return m_queues[key].size;
     }
 
@@ -201,7 +205,7 @@ class AllMessages
     }
 
     /** Gives the flows these weights from now on, in place of the counts: see Popularity::setWeights(). */
-    void setWeights(const std::span<const double> weights)
+    void setWeights(const std::vector<double>& weights)
     {
         m_scheduler.setWeights(weights);
     }

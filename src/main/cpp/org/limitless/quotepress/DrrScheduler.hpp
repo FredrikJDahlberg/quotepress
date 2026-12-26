@@ -1,11 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <span>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
@@ -71,6 +71,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
      */
     bool schedule(const Key key)
     {
+        assert(key < m_slots.size() && "there is no such flow");
         auto& slot = m_slots[key];
         if (slot.isWaiting)
         {
@@ -137,6 +138,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
     /** The flow whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
     [[nodiscard]] std::optional<Key> front()
     {
+        assert(!this->isSending() && "a callback must not call poll(), fill(), front() or pop()");
         if (m_waiting == 0)
         {
             m_turn = NONE;
@@ -162,6 +164,9 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
      */
     void pop(const double cost = 1.0)
     {
+        assert(!this->isSending() && "a callback must not call poll(), fill(), front() or pop()");
+        assert(m_slots[m_front].isWaiting && "pop() without front()");
+        assert(cost > 0.0 && "a message must cost something");
         m_largest = std::max(m_largest, cost);
         auto& slot = m_slots[m_front];
         slot.deficit -= cost;
@@ -178,6 +183,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
 
     [[nodiscard]] bool isWaiting(const Key key) const
     {
+        assert(key < m_slots.size() && "there is no such flow");
         return m_slots[key].isWaiting && !this->isLeaving(key);
     }
 
@@ -190,6 +196,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
     /** Counts whatever makes a flow popular. If that takes it to a higher bucket, its next quantum is larger. */
     void count(const Key key, const double amount = 1.0)
     {
+        assert(key < m_slots.size() && "there is no such flow");
         m_popularity.count(key, amount);
         m_slots[key].range = m_popularity.rangeOfKey(key);
     }
@@ -210,7 +217,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
      * Gives the flows these weights from now on, in place of the counts: see Popularity::setWeights(). What waits
      * keeps its place.
      */
-    void setWeights(const std::span<const double> weights)
+    void setWeights(const std::vector<double>& weights)
     {
         m_popularity.setWeights(weights);
         takeWeights();

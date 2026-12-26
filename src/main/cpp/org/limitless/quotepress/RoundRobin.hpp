@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -37,6 +38,7 @@ class RoundRobin : public Polling<RoundRobin>
      */
     bool schedule(const Key key)
     {
+        assert(key < m_slots.size() && "there is no such flow");
         if (m_slots[key].line != Line::NONE)
         {
             return onScheduledAgain(key);
@@ -69,6 +71,7 @@ class RoundRobin : public Polling<RoundRobin>
     /** The flow whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
     [[nodiscard]] std::optional<Key> front()
     {
+        assert(!isSending() && "a callback must not call poll(), fill(), front() or pop()");
         if (m_waiting == 0)
         {
             return std::nullopt;
@@ -83,12 +86,15 @@ class RoundRobin : public Polling<RoundRobin>
     /** To be called when the flow that the last front() gave has sent. Once for each front() that gave one. */
     void pop(const double /* cost */ = 1.0)
     {
+        assert(!isSending() && "a callback must not call poll(), fill(), front() or pop()");
+        assert(m_slots[m_front].line != Line::NONE && "pop() without front()");
         m_wasCounted = m_isFrontCounted;
         leave(m_front);
     }
 
     [[nodiscard]] bool isWaiting(const Key key) const
     {
+        assert(key < m_slots.size() && "there is no such flow");
         return m_slots[key].line != Line::NONE && !isLeaving(key);
     }
 
@@ -104,6 +110,7 @@ class RoundRobin : public Polling<RoundRobin>
      */
     void count(const Key key, const double /* amount */ = 1.0)
     {
+        assert(key < m_slots.size() && "there is no such flow");
         if (m_slots[key].line == Line::USUAL)
         {
             remove(key);

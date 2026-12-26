@@ -4,8 +4,8 @@
 #include <array>
 #include <cstddef>
 #include <optional>
-#include <span>
 #include <stdexcept>
+#include <vector>
 
 #include "org/limitless/quotepress/DrrScheduler.hpp"
 #include "org/limitless/quotepress/Polling.hpp"
@@ -166,7 +166,7 @@ class TwoClassScheduler : public Polling<TwoClassScheduler<Weighted>>
     }
 
     /** Gives the weighted flows these weights from now on, in place of the counts: see Popularity::setWeights(). */
-    void setWeights(const std::span<const double> weights)
+    void setWeights(const std::vector<double>& weights)
     {
         m_weighted.setWeights(weights);
     }
