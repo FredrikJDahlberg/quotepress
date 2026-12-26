@@ -12,11 +12,11 @@
 namespace org::limitless::quotepress {
 
 /**
- * Keys in the order of their turns, and those with the same turn in the order they were added. A hierarchical timing
- * wheel, but turns need not be times: it goes straight to the next key, however far off its turn is.
+ * Flows in the order of their turns, and those with the same turn in the order they were added. A hierarchical timing
+ * wheel, but turns need not be times: it goes straight to the next flow, however far off its turn is.
  *
- * Level 0 has a slot for each of 64 turns, level 1 for each 64 times 64 and so on. A key is moved down a level when its
- * slot is reached, so no operation depends on the number of keys, and a key is moved at most ten times.
+ * Level 0 has a slot for each of 64 turns, level 1 for each 64 times 64 and so on. A flow is moved down a level when
+ * its slot is reached, so no operation depends on the number of flows, and a flow is moved at most ten times.
  */
 class Wheel
 {
@@ -48,7 +48,7 @@ class Wheel
         m_now = now;
     }
 
-    /** @param turn not before now(). The key must not be in it already. */
+    /** @param turn not before now(). The flow must not be in it already. */
     void add(const Key key, const std::uint64_t turn)
     {
         const Place place = placeOf(turn);
@@ -61,7 +61,7 @@ class Wheel
         m_levels |= 1u << place.level;
     }
 
-    /** The key must be in it. */
+    /** The flow must be in it. */
     void remove(const Key key)
     {
         const auto& node = m_nodes[key];
@@ -75,7 +75,7 @@ class Wheel
         }
     }
 
-    /** Leaves the key in, and moves now() to its turn. NONE if it is empty. */
+    /** Leaves the flow in, and moves now() to its turn. NONE if it is empty. */
     [[nodiscard]] Key first()
     {
         while (m_levels != 0)
@@ -128,7 +128,7 @@ class Wheel
     };
 
     // The level is that of the highest digit, of six bits, that differs from now(). It stays the same until now()
-    // reaches the slot, which is when the key is moved: so where a key is need not be stored.
+    // reaches the slot, which is when the flow is moved: so where a flow is need not be stored.
     [[nodiscard]] Place placeOf(const std::uint64_t turn) const noexcept
     {
         const std::uint64_t differing = turn ^ m_now;

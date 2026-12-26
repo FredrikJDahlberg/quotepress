@@ -16,19 +16,21 @@
 namespace org::limitless::quotepress {
 
 /**
- * Like Scheduler, but each key has a turn of its own and pays for what it sends itself: a key that sends a large
- * message waits longer for its next, and no other does. The buckets of the Popularity only give the keys their weights.
+ * Like Scheduler, but each flow has a turn of its own and pays for what it sends itself: a flow that sends a large
+ * message waits longer for its next, and no other does. The buckets of the Popularity only give the flows their
+ * weights.
  *
- * After a message, a key's turn moves on by cost / weight. Turns are in a Wheel, which goes straight to the next key
- * that waits, so nothing is left unused and no clock is needed. With all keys waiting, turns move by the cost of what
- * is sent. A key that was idle waits for a part of its usual interval, so that popular keys go before it.
+ * Unlike in deficit round robin, there are no rounds and no quantums. After a message, a flow's turn moves on by cost /
+ * weight, which does what the deficit counter does there. Turns are in a Wheel, which goes straight to the next flow
+ * that waits, so nothing is left unused and no clock is needed. With all flows waiting, turns move by the cost of what
+ * is sent. A flow that was idle waits for a part of its usual interval, so that popular flows go before it.
  */
 class WheelScheduler : public Polling<WheelScheduler>
 {
   public:
     /**
      * @param tick the smallest difference in cost that matters, such as 1/16 of a usual message
-     * @throws std::invalid_argument for no keys or unusable settings
+     * @throws std::invalid_argument for no flows or unusable settings
      */
     explicit WheelScheduler(const std::size_t keyCount, const Settings& settings = {}, const double tick = 1.0 / 16) :
       m_popularity(keyCount, settings),
@@ -44,7 +46,7 @@ class WheelScheduler : public Polling<WheelScheduler>
     }
 
     /**
-     * To be called when a key has something to send. If it waits already, it keeps its turn.
+     * To be called when a flow has something to send. If it waits already, it keeps its turn.
      *
      * @return whether it did not wait already
      */
@@ -67,7 +69,7 @@ class WheelScheduler : public Polling<WheelScheduler>
     }
 
     /**
-     * To be called when a key has nothing to send after all. Nothing is charged. Not for the key that front() gave,
+     * To be called when a flow has nothing to send after all. Nothing is charged. Not for the flow that front() gave,
      * between front() and pop(); poll() and fill() allow it.
      *
      * @return whether it waited
@@ -91,7 +93,7 @@ class WheelScheduler : public Polling<WheelScheduler>
         return true;
     }
 
-    /** The key whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
+    /** The flow whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
     [[nodiscard]] std::optional<Key> front()
     {
         if (m_waiting == 0)
@@ -103,9 +105,9 @@ class WheelScheduler : public Polling<WheelScheduler>
     }
 
     /**
-     * To be called when the key that the last front() gave has sent. Once for each front() that gave one.
+     * To be called when the flow that the last front() gave has sent. Once for each front() that gave one.
      *
-     * @param cost what it took, above 0. The key's next message is expected to cost the same until it is known.
+     * @param cost what it took, above 0. The flow's next message is expected to cost the same until it is known.
      */
     void pop(const double cost = 1.0)
     {
@@ -130,13 +132,13 @@ class WheelScheduler : public Polling<WheelScheduler>
         return m_slots[key].isWaiting && !isLeaving(key);
     }
 
-    /** How many keys wait. */
+    /** How many flows wait. */
     [[nodiscard]] std::size_t waiting() const noexcept
     {
         return m_waiting - leaving();
     }
 
-    /** Counts whatever makes a key popular. If that takes it to a higher bucket, its turn comes sooner. */
+    /** Counts whatever makes a flow popular. If that takes it to a higher bucket, its turn comes sooner. */
     void count(const Key key, const double amount = 1.0)
     {
         const std::uint32_t before = m_popularity.bucketOf(key);
@@ -194,7 +196,7 @@ class WheelScheduler : public Polling<WheelScheduler>
         return static_cast<std::uint64_t>(std::clamp(cost * m_ticks[m_popularity.bucketOf(key)], 1.0, LONGEST));
     }
 
-    // A part of the interval, evenly over all parts from one call to the next. If many keys are scheduled at once,
+    // A part of the interval, evenly over all parts from one call to the next. If many flows are scheduled at once,
     // their turns are then as far apart as if they had been waiting all along, and leave room for the popular ones.
     [[nodiscard]] std::uint64_t spread(const std::uint64_t interval) noexcept
     {
@@ -212,7 +214,7 @@ class WheelScheduler : public Polling<WheelScheduler>
         }
     }
 
-    /** Nobody owes for sends that no other key wanted. */
+    /** Nobody owes for sends that no other flow wanted. */
     void startLevel()
     {
         ++m_period;
@@ -243,7 +245,7 @@ class WheelScheduler : public Polling<WheelScheduler>
     Popularity m_popularity;
     Wheel m_wheel;
     std::vector<Slot> m_slots;
-    std::array<double, MAX_BUCKETS> m_ticks{}; // that a message of cost 1 takes a key of the bucket
+    std::array<double, MAX_BUCKETS> m_ticks{}; // that a message of cost 1 takes a flow of the bucket
     double m_tick;
     std::size_t m_waiting = 0;
     std::uint32_t m_period = 1; // of having something waiting

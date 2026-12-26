@@ -10,28 +10,29 @@
 namespace org::limitless::quotepress {
 
 /**
- * How an application is called when it is a key's turn: so that it can make the message then, from the latest data, and
- * write it where it is to be sent from. Common to the schedulers, which have front(), pop(), schedule(), unschedule()
- * and isWaiting().
+ * How an application is called when it is a flow's turn: so that it can make the message then, from the latest data,
+ * and write it where it is to be sent from. Common to the schedulers, which have front(), pop(), schedule(),
+ * unschedule() and isWaiting().
  *
- * A callback may schedule, unschedule and count any keys. If it schedules the key that it is called for, because there
- * is more to send, the key goes last in its line, or with DrrScheduler stays first until its quantum is spent. If it
- * finds that the key has nothing to send after all, it calls unschedule(key) and returns 0: the next key is then called
- * at once, and nothing is charged. If it does both, the last counts. It must not call poll(), fill(), front() or pop().
+ * A callback may schedule, unschedule and count any flows. If it schedules the flow that it is called for, because
+ * there is more to send, the flow goes last in its line, or with DrrScheduler stays first until its quantum is spent.
+ * If it finds that the flow has nothing to send after all, it calls unschedule(key) and returns 0: the next flow is
+ * then called at once, and nothing is charged. If it does both, the last counts. It must not call poll(), fill(),
+ * front() or pop().
  *
- * The key that a callback is called for keeps its place until the callback is done, so that it can be charged. What the
- * callback does with it is only noted, but isWaiting() and waiting() tell what will be.
+ * The flow that a callback is called for keeps its place until the callback is done, so that it can be charged. What
+ * the callback does with it is only noted, but isWaiting() and waiting() tell what will be.
  */
 template<typename AnyScheduler>
 class Polling
 {
   public:
     /**
-     * Lets keys send, in order of their turns, until nothing waits, one cannot send or `most` have: to leave time for
+     * Lets flows send, in order of their turns, until nothing waits, one cannot send or `most` have: to leave time for
      * input and other work, in which newer data may come.
      *
-     * @param send called with a key, and returns what sending took, such as the bytes, or 1 to charge all alike. 0 if
-     * it could not send, as when the output is full: then this ends, and the key keeps its place.
+     * @param send called with a flow, and returns what sending took, such as the bytes, or 1 to charge all alike. 0 if
+     * it could not send, as when the output is full: then this ends, and the flow keeps its place.
      * @return how many were sent
      */
     template<typename Send>
@@ -51,15 +52,15 @@ class Polling
     }
 
     /**
-     * Fills an output buffer, such as a packet, with the messages of as many keys as there is room for. Keys are
+     * Fills an output buffer, such as a packet, with the messages of as many flows as there is room for. Flows are
      * charged for their bytes.
      *
-     * @param write called with a key and what is left of the output, as std::span<std::byte>. It writes the message at
-     * the start of it and returns the size. 0 if it does not fit: then this ends, and the key keeps its place for the
-     * next output. So a message must fit an empty output: of one that does not, write a part and schedule the key
+     * @param write called with a flow and what is left of the output, as std::span<std::byte>. It writes the message at
+     * the start of it and returns the size. 0 if it does not fit: then this ends, and the flow keeps its place for the
+     * next output. So a message must fit an empty output: of one that does not, write a part and schedule the flow
      * again.
      * @return how many bytes were written
-     * @throws std::length_error if a size is larger than what was left. The key keeps its place.
+     * @throws std::length_error if a size is larger than what was left. The flow keeps its place.
      */
     template<typename Write>
     std::size_t fill(const std::span<std::byte> output, Write&& write)
@@ -83,7 +84,7 @@ class Polling
 
   protected:
     /**
-     * To be called when a key is scheduled that has a place already.
+     * To be called when a flow is scheduled that has a place already.
      *
      * @return whether the callback had unscheduled it
      */
@@ -98,7 +99,7 @@ class Polling
     }
 
     /**
-     * To be called when a key is unscheduled that waits.
+     * To be called when a flow is unscheduled that waits.
      *
      * @return whether it keeps its place for now, because the callback is called for it
      */
@@ -112,13 +113,13 @@ class Polling
         return true;
     }
 
-    /** Whether a key that has a place no longer waits, because the callback has unscheduled it. */
+    /** Whether a flow that has a place no longer waits, because the callback has unscheduled it. */
     [[nodiscard]] bool isLeaving(const Key key) const noexcept
     {
         return key == m_sending && m_next == Next::LEAVES;
     }
 
-    /** How many keys have a place but no longer wait: 0 or 1. */
+    /** How many flows have a place but no longer wait: 0 or 1. */
     [[nodiscard]] std::size_t leaving() const noexcept
     {
         return m_sending != NONE && m_next == Next::LEAVES ? 1 : 0;
@@ -130,11 +131,11 @@ class Polling
     enum class Result
     {
         SENT,
-        NOTHING_TO_SEND, // the key has left
+        NOTHING_TO_SEND, // the flow has left
         CANNOT_SEND,     // or none waits
     };
 
-    /** What the callback wants for the key that it is called for. */
+    /** What the callback wants for the flow that it is called for. */
     enum class Next
     {
         UNCHANGED, // it leaves once it has sent

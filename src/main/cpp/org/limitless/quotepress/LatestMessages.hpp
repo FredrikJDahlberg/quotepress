@@ -16,11 +16,11 @@
 namespace org::limitless::quotepress {
 
 /**
- * Conflates: a newer message of a key replaces one that waits, which is then never sent. For messages that are useless
+ * Conflates: a newer message of a flow replaces one that waits, which is then never sent. For messages that are useless
  * when late and complete by themselves. Not for those that carry only changes, unless write() merges them, nor for
  * those of which none may be left out: see AllMessages.
  *
- * Each key has a place for its bytes, allocated when this is made. A message is copied into it, so an application that
+ * Each flow has a place for its bytes, allocated when this is made. A message is copied into it, so an application that
  * can make its messages when it is their turn, from data that it has, does better with a scheduler alone.
  *
  * @tparam AnyScheduler Scheduler or WheelScheduler
@@ -30,10 +30,10 @@ class LatestMessages
 {
   public:
     /**
-     * It asks for keyCount * largest bytes, rounded up to 64 for each key. Most systems provide them only as they are
+     * It asks for keyCount * largest bytes, rounded up to 64 for each flow. Most systems provide them only as they are
      * first used.
      *
-     * @throws std::invalid_argument for no keys, unusable settings or a largest size of 0 or above MAX_MESSAGE_SIZE
+     * @throws std::invalid_argument for no flows, unusable settings or a largest size of 0 or above MAX_MESSAGE_SIZE
      */
     LatestMessages(const std::size_t keyCount, const std::size_t largest, const Settings& settings = {}) :
       m_scheduler(keyCount, settings),
@@ -50,7 +50,7 @@ class LatestMessages
     }
 
     /**
-     * Copies a message, in place of one that waits. After an empty one, the key has nothing to send.
+     * Copies a message, in place of one that waits. After an empty one, the flow has nothing to send.
      *
      * @return whether there was one
      * @throws std::length_error if it is larger than the largest. What waits is left as it was.
@@ -85,7 +85,7 @@ class LatestMessages
 
     /**
      * The message to send now, or nothing if none waits. It stays until pop(), so if the output cannot take it, a newer
-     * one can still replace it. The bytes are valid until then, or until the next message of the same key.
+     * one can still replace it. The bytes are valid until then, or until the next message of the same flow.
      */
     [[nodiscard]] std::optional<Message> front()
     {
@@ -98,7 +98,7 @@ class LatestMessages
     }
 
     /**
-     * Lets messages be sent, as Polling::poll() does for keys.
+     * Lets messages be sent, as Polling::poll() does for flows.
      *
      * @param send called with a Message, and returns what sending took, or 0 if it could not
      */
@@ -114,7 +114,7 @@ class LatestMessages
     }
 
     /**
-     * Removes the message that the last front() gave, or a newer one of the same key.
+     * Removes the message that the last front() gave, or a newer one of the same flow.
      *
      * @param cost 1 to charge all alike, or the size for shares of the bytes
      */
@@ -129,7 +129,7 @@ class LatestMessages
     }
 
     /**
-     * How many messages of a key were never sent as they were, because a newer one replaced them or was merged into
+     * How many messages of a flow were never sent as they were, because a newer one replaced them or was merged into
      * them. Those that are replaced between front() and pop() count, although they may have been sent.
      */
     [[nodiscard]] std::uint64_t replacedOf(const Key key) const
@@ -137,7 +137,7 @@ class LatestMessages
         return m_replacedOf[key];
     }
 
-    /** The same for all keys together. */
+    /** The same for all flows together. */
     [[nodiscard]] std::uint64_t replaced() const noexcept
     {
         return m_replaced;
@@ -244,7 +244,7 @@ class LatestMessages
     std::vector<std::uint16_t> m_sizes;
     std::vector<std::uint64_t> m_replacedOf;
     std::uint64_t m_replaced = 0;
-    std::optional<Key> m_sending; // by poll(), until there is a newer one of the same key
+    std::optional<Key> m_sending; // by poll(), until there is a newer one of the same flow
     std::size_t m_largest;
     std::size_t m_stride;
     std::unique_ptr<std::byte[]> m_bytes;

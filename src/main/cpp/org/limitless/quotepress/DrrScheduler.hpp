@@ -15,26 +15,27 @@
 namespace org::limitless::quotepress {
 
 /**
- * Deficit round robin (Shreedhar and Varghese, 1995) over the keys, with weights that follow the counts. The keys that
- * wait take turns. At its turn, a key is given a quantum in proportion to its weight, and sends until that is spent.
+ * Deficit round robin (Shreedhar and Varghese, 1995), with weights that follow the counts. Each key is a flow. Those
+ * that have something to send are on the active list. At its turn, a flow's quantum, which is in proportion to its
+ * weight, is added to its deficit counter, and it sends while that is above 0.
  *
- * What a message costs is known only once it is sent, so a key may spend more than it has left, by less than one
- * message, and pays that back from its next quantum. Between two keys that keep waiting, with weights that stay the
- * same, what they have sent in relation to their quantums differs by less than 1 + largest cost / quantum, however long
- * it takes.
+ * What a message costs is known only once it is sent, so unlike in the paper, the deficit counter need not cover it: it
+ * can go below 0, by less than one message, and the flow pays that debt back from its next quantums. The debt also
+ * stays when the flow's queue empties. Between two flows that stay active, with weights that stay the same, what they
+ * have sent in relation to their quantums differs by less than 1 + largest cost / quantum, however long it takes.
  *
- * A key with a single message at a time, as when newer ones replace it, sends at most once for each round. It can still
- * be favored, as those with quantums of less than a message miss rounds, but by no more than about `rounds` times.
- * WheelScheduler has no such limit.
+ * A flow with a single message at a time, as when newer ones replace it, sends at most once for each round. It can
+ * still be favored, as those with quantums of less than a message miss rounds, but by no more than about `rounds`
+ * times. WheelScheduler has no such limit.
  */
 class DrrScheduler : public Polling<DrrScheduler>
 {
   public:
     /**
-     * @param rounds in how many turns the least popular key can pay for the most costly message so far. More make for
-     * shorter bursts of the popular keys, so that they wait less for each other, but a send can take the time to go
-     * past each waiting key as often.
-     * @throws std::invalid_argument for no keys, no rounds or unusable settings
+     * @param rounds in how many turns the least popular flow can pay for the most costly message so far. More make for
+     * shorter bursts of the popular flows, so that they wait less for each other, but a send can take the time to go
+     * past each waiting flow as often.
+     * @throws std::invalid_argument for no flows, no rounds or unusable settings
      */
     explicit DrrScheduler(const std::size_t keyCount, const Settings& settings = {}, const std::uint32_t rounds = 16) :
       m_popularity(keyCount, settings),
@@ -49,7 +50,7 @@ class DrrScheduler : public Polling<DrrScheduler>
     }
 
     /**
-     * To be called when a key has something to send. If it waits already, it keeps its place. If it was the last to
+     * To be called when a flow has something to send. If it waits already, it keeps its place. If it was the last to
      * send and has some of its quantum left, its turn goes on.
      *
      * @return whether it did not wait already
@@ -75,7 +76,7 @@ class DrrScheduler : public Polling<DrrScheduler>
     }
 
     /**
-     * To be called when a key has nothing to send after all. Nothing is charged. Not for the key that front() gave,
+     * To be called when a flow has nothing to send after all. Nothing is charged. Not for the flow that front() gave,
      * between front() and pop(); poll() and fill() allow it.
      *
      * @return whether it waited
@@ -95,7 +96,7 @@ class DrrScheduler : public Polling<DrrScheduler>
         return true;
     }
 
-    /** The key whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
+    /** The flow whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
     [[nodiscard]] std::optional<Key> front()
     {
         if (m_waiting == 0)
@@ -119,7 +120,7 @@ class DrrScheduler : public Polling<DrrScheduler>
     }
 
     /**
-     * To be called when the key that the last front() gave has sent. Once for each front() that gave one.
+     * To be called when the flow that the last front() gave has sent. Once for each front() that gave one.
      *
      * @param cost what it took, relative to others; above 0
      */
@@ -136,13 +137,13 @@ class DrrScheduler : public Polling<DrrScheduler>
         return m_slots[key].isWaiting && !isLeaving(key);
     }
 
-    /** How many keys wait. */
+    /** How many flows wait. */
     [[nodiscard]] std::size_t waiting() const noexcept
     {
         return m_waiting - leaving();
     }
 
-    /** Counts whatever makes a key popular. If that takes it to a higher bucket, its next quantum is larger. */
+    /** Counts whatever makes a flow popular. If that takes it to a higher bucket, its next quantum is larger. */
     void count(const Key key, const double amount = 1.0)
     {
         m_popularity.count(key, amount);
@@ -172,7 +173,7 @@ class DrrScheduler : public Polling<DrrScheduler>
         return m_popularity;
     }
 
-    /** What the key would be given if its turn started now. */
+    /** What the flow would be given if its turn started now. */
     [[nodiscard]] double quantumOf(const Key key) const
     {
         return m_quantums[m_popularity.bucketOf(key)] * m_largest;
@@ -183,7 +184,7 @@ class DrrScheduler : public Polling<DrrScheduler>
 
     struct Slot
     {
-        double deficit = 0.0; // what it may still send; below 0 what it owes
+        double deficit = 0.0; // the deficit counter: what it may still send; below 0 what it owes
         Key previous = NONE;
         Key next = NONE;
         std::uint32_t period = 0; // that the deficit is from
@@ -219,7 +220,7 @@ class DrrScheduler : public Polling<DrrScheduler>
         m_slots[key].period = m_period;
         if (--m_waiting == 0)
         {
-            ++m_period; // nobody owes for sends that no other key wanted
+            ++m_period; // nobody owes for sends that no other flow wanted
         }
     }
 
@@ -240,12 +241,12 @@ class DrrScheduler : public Polling<DrrScheduler>
 
     Popularity m_popularity;
     std::vector<Slot> m_slots;
-    std::array<double, MAX_BUCKETS> m_quantums{}; // of a key of the bucket, in units of the largest cost
+    std::array<double, MAX_BUCKETS> m_quantums{}; // of a flow of the bucket, in units of the largest cost
     double m_rounds;
     double m_largest = 1.0; // cost so far
     std::size_t m_waiting = 0;
     std::uint32_t m_period = 1; // of having something waiting
-    Key m_first = NONE;
+    Key m_first = NONE;         // of the active list
     Key m_last = NONE;
     Key m_turn = NONE; // whose turn has started
     Key m_front = 0;

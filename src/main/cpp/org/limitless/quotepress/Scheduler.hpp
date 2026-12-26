@@ -15,14 +15,15 @@
 namespace org::limitless::quotepress {
 
 /**
- * Decides which key sends next when there is more to send than there is bandwidth for. It knows nothing of messages:
- * the application says which keys have something to send, and is asked for it when it is their turn. Whether what has
+ * Decides which flow sends next when there is more to send than there is bandwidth for. It knows nothing of messages:
+ * the application says which flows have something to send, and is asked for it when it is their turn. Whether what has
  * come meanwhile is then merged, or sent one by one, is up to the application.
  *
- * It is weighted fair queueing over the buckets of a Popularity, and round robin within a bucket. A waiting key is sent
- * within about keys / reserve sends if all cost the same. While many keys change bucket it can take two to three times
- * as long, because the share of a bucket shrinks with what is left in it. No call takes longer for more keys, but for
- * what the processor's caches make of it.
+ * It is weighted fair queueing over the buckets of a Popularity, and round robin over the active flows of a bucket.
+ * Unlike DrrScheduler, it has no quantums and no deficit counters, so it is not fair between flows. A waiting flow is
+ * sent within about flows / reserve sends if all cost the same. While many flows change bucket it can take two to three
+ * times as long, because the share of a bucket shrinks with what is left in it. No call takes longer for more flows,
+ * but for what the processor's caches make of it.
  *
  * It has no clock, and allocates only when it is made: the same calls give the same result. Not for use by several
  * threads at once.
@@ -30,7 +31,7 @@ namespace org::limitless::quotepress {
 class Scheduler : public Polling<Scheduler>
 {
   public:
-    /** @throws std::invalid_argument for no keys or unusable settings */
+    /** @throws std::invalid_argument for no flows or unusable settings */
     explicit Scheduler(const std::size_t keyCount, const Settings& settings = {}) :
       m_popularity(keyCount, settings),
       m_slots(keyCount)
@@ -39,7 +40,7 @@ class Scheduler : public Polling<Scheduler>
     }
 
     /**
-     * To be called when a key has something to send. If it waits already, it keeps its place.
+     * To be called when a flow has something to send. If it waits already, it keeps its place.
      *
      * @return whether it did not wait already
      */
@@ -55,7 +56,7 @@ class Scheduler : public Polling<Scheduler>
     }
 
     /**
-     * To be called when a key has nothing to send after all. Nothing is charged. Not for the key that front() gave,
+     * To be called when a flow has nothing to send after all. Nothing is charged. Not for the flow that front() gave,
      * between front() and pop(); poll() and fill() allow it.
      *
      * @return whether it waited
@@ -74,7 +75,7 @@ class Scheduler : public Polling<Scheduler>
         return true;
     }
 
-    /** The key whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
+    /** The flow whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
     [[nodiscard]] std::optional<Key> front()
     {
         if (m_active == 0)
@@ -87,7 +88,7 @@ class Scheduler : public Polling<Scheduler>
     }
 
     /**
-     * To be called when the key that the last front() gave has sent, also if others were scheduled or counted or there
+     * To be called when the flow that the last front() gave has sent, also if others were scheduled or counted or there
      * was a rebalance since. Once for each front() that gave one.
      *
      * @param cost what it took, relative to others; above 0
@@ -105,14 +106,14 @@ class Scheduler : public Polling<Scheduler>
         return m_slots[key].bucket != NO_BUCKET && !isLeaving(key);
     }
 
-    /** How many keys wait. */
+    /** How many flows wait. */
     [[nodiscard]] std::size_t waiting() const noexcept
     {
         return m_waiting - leaving();
     }
 
     /**
-     * Counts whatever makes a key popular, such as messages, requests or readers. If that takes it to a higher bucket
+     * Counts whatever makes a flow popular, such as messages, requests or readers. If that takes it to a higher bucket
      * while it waits, it goes there at once, unless it is so far ahead in its line that it is sent sooner where it is.
      * When everything starts at once, it would else be in line with all others.
      */
@@ -243,7 +244,7 @@ class Scheduler : public Polling<Scheduler>
         return m_slots[m_queues[bucket].first].place;
     }
 
-    /** About how long, in turns, until a key is sent that has this many before it in a bucket. */
+    /** About how long, in turns, until a flow is sent that has this many before it in a bucket. */
     [[nodiscard]] double waitBehind(const std::uint32_t bucket, const std::size_t before) const
     {
         return std::max(m_turn[bucket] - m_now, 0.0) + static_cast<double>(before) * m_step[bucket];
@@ -253,7 +254,7 @@ class Scheduler : public Polling<Scheduler>
     {
         for (std::uint32_t bucket = 0; bucket < m_popularity.bucketCount(); ++bucket)
         {
-            // More may wait than the bucket has keys now, as keys have moved. They keep their part of the reserve.
+            // More may wait than the bucket has flows now, as flows have moved. They keep their part of the reserve.
             const std::size_t keys = m_popularity.keysIn(bucket);
             const std::size_t moved = m_queues[bucket].size > keys ? m_queues[bucket].size - keys : 0;
             const double share = m_popularity.shareOf(bucket) + static_cast<double>(moved) * m_popularity.leastShare();

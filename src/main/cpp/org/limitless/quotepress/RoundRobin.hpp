@@ -14,14 +14,14 @@
 namespace org::limitless::quotepress {
 
 /**
- * Keys that take turns, one message each, without weights. For keys of which too little is counted to tell them apart,
- * and whose messages are of about the same size. A key waits for no more than one message of each other key, or two of
- * them while keys are counted.
+ * Flows that take turns, one message each for every round, without weights, quantums or deficit counters. For flows of
+ * which too little is counted to tell them apart, and whose messages are of about the same size. A flow waits for no
+ * more than one message of each other flow, or two of them while flows are counted.
  */
 class RoundRobin : public Polling<RoundRobin>
 {
   public:
-    /** @throws std::invalid_argument for no keys */
+    /** @throws std::invalid_argument for no flows */
     explicit RoundRobin(const std::size_t keyCount) : m_slots(keyCount)
     {
         if (keyCount == 0 || keyCount >= NONE)
@@ -31,7 +31,7 @@ class RoundRobin : public Polling<RoundRobin>
     }
 
     /**
-     * To be called when a key has something to send. If it waits already, it keeps its place.
+     * To be called when a flow has something to send. If it waits already, it keeps its place.
      *
      * @return whether it did not wait already
      */
@@ -47,7 +47,7 @@ class RoundRobin : public Polling<RoundRobin>
     }
 
     /**
-     * To be called when a key has nothing to send after all. Not for the key that front() gave, between front() and
+     * To be called when a flow has nothing to send after all. Not for the flow that front() gave, between front() and
      * pop(); poll() and fill() allow it.
      *
      * @return whether it waited
@@ -66,7 +66,7 @@ class RoundRobin : public Polling<RoundRobin>
         return true;
     }
 
-    /** The key whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
+    /** The flow whose turn it is, or nothing if none waits. For when poll() and fill() do not suit. */
     [[nodiscard]] std::optional<Key> front()
     {
         if (m_waiting == 0)
@@ -80,7 +80,7 @@ class RoundRobin : public Polling<RoundRobin>
         return m_front;
     }
 
-    /** To be called when the key that the last front() gave has sent. Once for each front() that gave one. */
+    /** To be called when the flow that the last front() gave has sent. Once for each front() that gave one. */
     void pop(const double /* cost */ = 1.0)
     {
         m_wasCounted = m_isFrontCounted;
@@ -92,14 +92,14 @@ class RoundRobin : public Polling<RoundRobin>
         return m_slots[key].line != Line::NONE && !isLeaving(key);
     }
 
-    /** How many keys wait. */
+    /** How many flows wait. */
     [[nodiscard]] std::size_t waiting() const noexcept
     {
         return m_waiting - leaving();
     }
 
     /**
-     * If the key waits, it goes before those that were not counted, as when somebody has just shown interest in it.
+     * If the flow waits, it goes before those that were not counted, as when somebody has just shown interest in it.
      * They still get every other turn, however much is counted. Nothing is remembered.
      */
     void count(const Key key, const double /* amount */ = 1.0)

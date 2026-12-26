@@ -11,7 +11,8 @@
 
 namespace org::limitless::quotepress {
 
-/** Whatever has messages of its own, such as an account or a sensor: 0 to the number of keys - 1. */
+/** The number of a flow, from 0 to the number of flows - 1. A flow is whatever has messages of its own, such as an
+ * account or a sensor. */
 using Key = std::uint32_t;
 
 inline constexpr std::uint32_t MAX_BUCKETS = 64;
@@ -21,15 +22,15 @@ struct Settings
 {
     std::uint32_t buckets = 10; // unless limits are given
     /**
-     * The count from which a key is in bucket 1, 2 and so on, such as 10 and 100 for three buckets. They are rounded to
-     * within about 6 %. risingLimits() makes some, and Popularity::limits() gives those of a past day. Without any, the
-     * limits follow the counts.
+     * The count from which a flow is in bucket 1, 2 and so on, such as 10 and 100 for three buckets. They are rounded
+     * to within about 6 %. risingLimits() makes some, and Popularity::limits() gives those of a past day. Without any,
+     * the limits follow the counts.
      */
     std::vector<double> limits = {};
-    double reserve = 0.1; // the share of all sends that goes to the keys alike; above 0, at most 1
+    double reserve = 0.1; // the share of all sends that goes to the flows alike; above 0, at most 1
     /**
-     * 1 shares by count, so that popular keys wait the least. 0 treats all alike. 0.5, the square root, takes some from
-     * the popular for the others: then data is the freshest on average, but more of the popular keys' waits.
+     * 1 shares by count, so that popular flows wait the least. 0 treats all alike. 0.5, the square root, takes some
+     * from the popular for the others: then data is the freshest on average, but more of the popular flows' waits.
      */
     double exponent = 1.0;
     double growth = 0.1;        // a rebalance is due when the counts have grown by this share
@@ -57,7 +58,7 @@ struct Settings
 }
 
 /**
- * The factor with which the buckets above the first limit reach the count that the most counted key is expected to
+ * The factor with which the buckets above the first limit reach the count that the most counted flow is expected to
  * have, say from the past. At least 1.
  */
 [[nodiscard]] inline double factorFor(const std::uint32_t buckets, const double first, const double highestCount)
@@ -66,20 +67,20 @@ struct Settings
 }
 
 /**
- * Puts keys into buckets by how often they are counted and gives each bucket its share of the
- * sends. A key is in the bucket whose limits its count is between, so it moves up at once when it passes one. Bucket 0
- * has the least counted keys.
+ * Puts flows into buckets by how often they are counted and gives each bucket its share of the
+ * sends. A flow is in the bucket whose limits its count is between, so it moves up at once when it passes one. Bucket 0
+ * has the least counted flows.
  *
  * Limits that are not given are chosen so that each bucket, from the top, has about half of the counts left; bucket 0
- * has the rest. Keys are never sorted: a table has the number of keys and their counts for each range of counts, eight
- * for every doubling, so the time a rebalance takes does not depend on the number of keys.
+ * has the rest. Flows are never sorted: a table has the number of flows and their counts for each range of counts,
+ * eight for every doubling, so the time a rebalance takes does not depend on the number of flows.
  *
- * A bucket's share is what its keys would get if each had a rate proportional to count^exponent, plus the reserve.
+ * A bucket's share is what its flows would get if each had a rate proportional to count^exponent, plus the reserve.
  */
 class Popularity
 {
   public:
-    /** @throws std::invalid_argument for no keys or unusable settings */
+    /** @throws std::invalid_argument for no flows or unusable settings */
     Popularity(const std::size_t keyCount, const Settings& settings) : m_settings(settings), m_counts(keyCount, 0.0)
     {
         const auto isBetween = [](const double value, const double low, const double high) {
@@ -168,9 +169,9 @@ class Popularity
     }
 
     /**
-     * Lets all counts so far weigh less than those to come, and rebalances. Keys that are not counted any more then
+     * Lets all counts so far weigh less than those to come, and rebalances. Flows that are not counted any more then
      * lose their rank little by little. For when counts are few, so that historyPerKey is seldom reached: call it at
-     * regular times, but not while nothing can be counted, or all is forgotten. Too often does harm: a key that is
+     * regular times, but not while nothing can be counted, or all is forgotten. Too often does harm: a flow that is
      * to keep its rank should be counted ten times or more for each halving.
      *
      * @param factor what is left of the counts, such as 0.5
@@ -196,7 +197,7 @@ class Popularity
         return m_settings.buckets;
     }
 
-    /** By the count that the key has now. */
+    /** By the count that the flow has now. */
     [[nodiscard]] std::uint32_t bucketOf(const Key key) const
     {
         return m_bucketOfRange[rangeOf(m_counts[key])];
@@ -221,23 +222,23 @@ class Popularity
     }
 
     /**
-     * Of the sends, while every bucket has keys waiting. Those of the buckets with keys add up to 1. A bucket
-     * without has what a key would get that has just reached it.
+     * Of the sends, while every bucket has flows waiting. Those of the buckets with flows add up to 1. A bucket
+     * without has what a flow would get that has just reached it.
      */
     [[nodiscard]] double shareOf(const std::uint32_t bucket) const
     {
         return m_buckets[bucket].share;
     }
 
-    /** What every key gets at least: its part of the reserve. */
+    /** What every flow gets at least: its part of the reserve. */
     [[nodiscard]] double leastShare() const
     {
         return m_settings.reserve / static_cast<double>(m_counts.size());
     }
 
   private:
-    // Range 0 is for keys never counted. The others start at 2^LOWEST_POWER, eight for every doubling: the exponent and
-    // the first three bits of the fraction of a double. Counts beyond either end are in the range at that end.
+    // Range 0 is for flows never counted. The others start at 2^LOWEST_POWER, eight for every doubling: the exponent
+    // and the first three bits of the fraction of a double. Counts beyond either end are in the range at that end.
     static constexpr int LOWEST_POWER = -8;
     static constexpr std::size_t RANGES = 1 + 128 * 8;
     static constexpr int RANGE_SHIFT = 52 - 3;
@@ -278,7 +279,7 @@ class Popularity
         return range + 1 < RANGES && startOf(range + 1) - limit < limit - startOf(range) ? range + 1 : range;
     }
 
-    /** Needed so rarely, after about 64 halvings, that going through all keys does not matter. */
+    /** Needed so rarely, after about 64 halvings, that going through all flows does not matter. */
     void rescale()
     {
         m_ranges.fill({});
@@ -315,7 +316,7 @@ class Popularity
                 taken = 0.0;
             }
         }
-        // The counted keys ran out first: the other buckets are empty, and bucket 0 has the keys never counted.
+        // The counted flows ran out first: the other buckets are empty, and bucket 0 has the flows never counted.
         for (; bucket > 0; --bucket)
         {
             m_firstRange[bucket] = lowest;
@@ -340,9 +341,9 @@ class Popularity
 
     void assignShares()
     {
-        // One more for every key than was counted: a key that was not counted yet is not one that never will, and few
+        // One more for every flow than was counted: a flow that was not counted yet is not one that never will, and few
         // counts say little. Without this, more buckets would make for worse shares.
-        std::array<double, MAX_BUCKETS> rates{}; // of each of the bucket's keys
+        std::array<double, MAX_BUCKETS> rates{}; // of each of the bucket's flows
         double sum = 0.0;
         for (std::uint32_t index = 0; index < bucketCount(); ++index)
         {

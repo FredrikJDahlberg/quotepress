@@ -17,11 +17,12 @@
 namespace org::limitless::quotepress {
 
 /**
- * For messages of which none may be left out. Those of a key are sent one by one in the order they came, and between
- * keys the scheduler decides. Nothing is ever replaced or dropped: when there is no room, a message is refused, and it
+ * For messages of which none may be left out. Those of a flow are sent one by one in the order they came, and between
+ * flows the scheduler decides. Nothing is ever replaced or dropped: when there is no room, a message is refused, and it
  * is up to the caller to wait, to slow down its source or to give up.
  *
- * All keys share the room, which is allocated when this is made. A limit for each key keeps one from taking all of it.
+ * All flows share the room, which is allocated when this is made. A limit for each flow keeps one from taking all of
+ * it.
  *
  * A message is copied into its place. If the messages are in a log already, it is better to keep their positions, and
  * use a scheduler alone.
@@ -34,7 +35,7 @@ class AllMessages
   public:
     struct Room
     {
-        std::size_t messages;                                         // for all keys together
+        std::size_t messages;                                         // for all flows together
         std::size_t perKey = std::numeric_limits<std::size_t>::max(); // no more than this for any
     };
 
@@ -42,7 +43,7 @@ class AllMessages
      * It asks for room.messages * largest bytes, rounded up to 64 for each message. Most systems provide them only as
      * they are first used.
      *
-     * @throws std::invalid_argument for no keys, no room, unusable settings or a largest size of 0 or above
+     * @throws std::invalid_argument for no flows, no room, unusable settings or a largest size of 0 or above
      *                               MAX_MESSAGE_SIZE
      */
     AllMessages(const std::size_t keyCount, const std::size_t largest, const Room& room,
@@ -67,7 +68,7 @@ class AllMessages
     }
 
     /**
-     * Copies a message to the end of its key's queue.
+     * Copies a message to the end of its flow's queue.
      *
      * @return false if there is no room: then the message was not taken
      * @throws std::length_error if it is empty or larger than the largest
@@ -143,7 +144,7 @@ class AllMessages
     }
 
     /**
-     * Lets messages be sent, as Polling::poll() does for keys. A message is kept until it has been sent, also if the
+     * Lets messages be sent, as Polling::poll() does for flows. A message is kept until it has been sent, also if the
      * callback throws.
      *
      * @param send called with a Message, and returns what sending took, or 0 if it could not. It may offer and count.
@@ -172,7 +173,7 @@ class AllMessages
         return m_messages;
     }
 
-    /** How many messages of a key wait. */
+    /** How many messages of a flow wait. */
     [[nodiscard]] std::size_t waitingOf(const Key key) const
     {
         return m_queues[key].size;
@@ -209,7 +210,7 @@ class AllMessages
 
     struct Place
     {
-        std::uint32_t next = NONE; // in the queue of its key, or of the free ones
+        std::uint32_t next = NONE; // in the queue of its flow, or of the free ones
         std::uint16_t size = 0;
     };
 
