@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="quotepress logo" width="120">
+
 # quotepress
 
 Decides which flow sends next when there is more to send than there is bandwidth for: deficit round robin (DRR) with
@@ -524,3 +526,9 @@ Efficient Implementation of a Timer Facility", *Proceedings of the 11th ACM Symp
 
 Also in *IEEE/ACM Transactions on Networking*, volume 5, number 6, December 1997, pages 824–834.
 [doi:10.1109/90.650142](https://doi.org/10.1109/90.650142)
+
+## License
+
+Copyright 2026 Fredrik Dahlberg
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
