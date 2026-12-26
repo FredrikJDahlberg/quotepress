@@ -3,7 +3,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <list>
 #include <optional>
 #include <random>
@@ -11,6 +13,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include "org/limitless/quotepress/RecentLargest.hpp"
 
 namespace org::limitless::quotepress {
 namespace {
@@ -146,6 +150,196 @@ TEST(DrrScheduler, SendingAloneCostsNothingLater)
         ++sends[key];
     }
     EXPECT_NEAR(sends[1], 50, 1);
+}
+
+// With quantums for a message of 60,000, ten keys with the same weight would send up to 38 of 100 in a row.
+TEST(DrrScheduler, OneLargeMessageDoesNotMakeForLongBurstsForGood)
+{
+    constexpr Key KEYS = 10;
+    DrrScheduler scheduler(KEYS, { .weights = std::vector<double>(KEYS, 1.0) });
+    std::vector<int> since(KEYS, 0);
+    for (Key key = 0; key < KEYS; ++key)
+    {
+        scheduler.schedule(key);
+    }
+    for (int i = 0; i < 40'000; ++i)
+    {
+        const Key key = *scheduler.front();
+        scheduler.pop(i == 1'000 ? 60'000.0 : 100.0);
+        scheduler.schedule(key);
+        if (i > 30'000)
+        {
+            ASSERT_LE(i - since[key], 2 * static_cast<int>(KEYS)) << i;
+        }
+        since[key] = i;
+    }
+}
+
+// Quantums that rise and fall all the time must not favor any key, wherever it is in the line.
+TEST_P(WithRounds, SharesStayEqualWhenLargeMessagesAreRare)
+{
+    constexpr Key KEYS = 10;
+    constexpr double LARGE = 5'000.0;
+    DrrScheduler scheduler(KEYS, { .weights = std::vector<double>(KEYS, 1.0) }, GetParam());
+    std::vector<double> sent(KEYS, 0.0);
+    for (Key key = 0; key < KEYS; ++key)
+    {
+        scheduler.schedule(key);
+    }
+    int sinceLarge = 0;
+    for (int i = 0; i < 1'000'000; ++i)
+    {
+        const Key key = *scheduler.front();
+        const bool isLarge = key == 3 && ++sinceLarge % 5'000 == 0;
+        const double cost = isLarge ? LARGE : 100.0;
+        scheduler.pop(cost);
+        scheduler.schedule(key);
+        sent[key] += cost;
+    }
+    const auto [least, most] = std::ranges::minmax(sent);
+    EXPECT_LT(most - least, 2.0 * LARGE);
+}
+
+// What it owes is from long ago. The rounds that it did not take part in count.
+TEST(DrrScheduler, AnOldDebtIsNoLargerThanTheLargestCostOfLate)
+{
+    DrrScheduler scheduler(3, { .weights = { 1, 1, 1 } });
+    const auto send = [&](const double cost) {
+        const Key key = *scheduler.front();
+        scheduler.pop(cost);
+        return key;
+    };
+    for (Key key = 0; key < 3; ++key)
+    {
+        scheduler.schedule(key);
+    }
+    ASSERT_EQ(send(1e6), 0u);
+    for (int i = 0; i < 100'000; ++i)
+    {
+        scheduler.schedule(send(100.0));
+    }
+    scheduler.schedule(0);
+    int sends = 0;
+    for (Key key = send(100.0); key != 0; key = send(100.0))
+    {
+        scheduler.schedule(key);
+        ASSERT_LT(++sends, 10);
+    }
+}
+
+// In as many rounds as were asked for, also if all flows were counted and the lowest buckets are empty.
+TEST_P(WithRounds, TheLeastQuantumIsThatOfAFlow)
+{
+    DrrScheduler scheduler(10, { .reserve = 0.01 }, GetParam());
+    for (Key key = 0; key < 10; ++key)
+    {
+        scheduler.count(key, 1'000.0);
+    }
+    scheduler.rebalance();
+    EXPECT_NEAR(scheduler.quantumOf(0) * GetParam(), 1.0, 1e-9);
+}
+
+// The first flow always waits and always sends the largest, so both have the same quantums.
+TEST_P(WithRounds, AGivenLargestCostMakesForTheSameOrder)
+{
+    constexpr Key KEYS = 50;
+    std::mt19937 random(12);
+    const Settings settings{ .historyPerKey = 20 };
+    DrrScheduler tracked(KEYS, settings, GetParam());
+    FixedDrrScheduler fixed(KEYS, settings, GetParam(), 1.0);
+    const auto both = [&](const auto& call) {
+        call(tracked);
+        call(fixed);
+    };
+    both([](auto& scheduler) { scheduler.count(0, 1'000.0); });
+    for (int i = 0; i < 200'000; ++i)
+    {
+        const Key coming = random() % KEYS;
+        const Key going = 1 + random() % (KEYS - 1);
+        const Key counted = random() % (1 + random() % KEYS);
+        const bool isGoing = random() % 3 == 0;
+        const double cost = (1 + random() % 8) / 8.0;
+        both([&](auto& scheduler) {
+            scheduler.schedule(0);
+            scheduler.schedule(coming);
+            if (isGoing)
+            {
+                scheduler.unschedule(going);
+            }
+            scheduler.count(counted);
+            if (scheduler.isRebalanceDue())
+            {
+                scheduler.rebalance();
+            }
+        });
+        const Key key = *tracked.front();
+        ASSERT_EQ(fixed.front(), key) << i;
+        ASSERT_EQ(fixed.quantumOf(key), tracked.quantumOf(key)) << i;
+        both([&](auto& scheduler) {
+            scheduler.pop(key == 0 ? 1.0 : cost);
+            scheduler.schedule(0);
+        });
+    }
+}
+
+TEST(FixedDrrScheduler, ChargesAlsoWhatCostsMoreThanTheLargest)
+{
+    FixedDrrScheduler scheduler(2, { .weights = { 1, 1 } }, 16, 1'100.0);
+    const double quantum = scheduler.quantumOf(0);
+    EXPECT_NEAR(quantum, 1'100.0 / 16, 1e-9);
+    scheduler.schedule(0);
+    scheduler.schedule(1);
+    std::vector<double> sent(2, 0.0);
+    for (int i = 0; i < 100'000; ++i)
+    {
+        const Key key = *scheduler.front();
+        const double cost = key == 0 && i % 7 == 0 ? 20'000.0 : 100.0;
+        scheduler.pop(cost);
+        scheduler.schedule(key);
+        sent[key] += cost;
+    }
+    EXPECT_LE(std::abs(sent[0] - sent[1]), 20'000.0 + quantum);
+    EXPECT_EQ(scheduler.quantumOf(0), quantum);
+}
+
+TEST(FixedDrrScheduler, RejectsBadSettings)
+{
+    for (const double bad : { 0.0, -1.0, std::nan(""), std::numeric_limits<double>::infinity() })
+    {
+        EXPECT_THROW(FixedDrrScheduler(1, {}, 16, bad), std::invalid_argument);
+    }
+    EXPECT_THROW(FixedDrrScheduler(1, {}, 0, 1.0), std::invalid_argument);
+    EXPECT_THROW(FixedDrrScheduler(0, {}, 16, 1.0), std::invalid_argument);
+}
+
+TEST(RecentLargest, CountsForTheRoundsThatItTakesToPay)
+{
+    for (const std::uint32_t rounds : { 1u, 2u, 16u })
+    {
+        for (std::uint32_t before = 0; before < 2 * rounds; ++before)
+        {
+            RecentLargest largest(rounds);
+            const auto start = [&] {
+                largest.startRound();
+                largest.see(10.0);
+            };
+            for (std::uint32_t round = 0; round <= before; ++round)
+            {
+                start();
+            }
+            largest.see(500.0);
+            EXPECT_EQ(largest.latest(), 500.0);
+            EXPECT_LT(largest.value(), 500.0); // not in the middle of a round
+            std::uint32_t lasted = 0;
+            for (start(); largest.value() == 500.0; start())
+            {
+                ++lasted;
+            }
+            EXPECT_GE(lasted, rounds);
+            EXPECT_LE(lasted, 2 * rounds);
+            EXPECT_EQ(largest.value(), 10.0);
+        }
+    }
 }
 
 TEST(DrrScheduler, APopularKeyIsGivenMoreFromItsNextTurnOn)

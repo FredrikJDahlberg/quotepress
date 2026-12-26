@@ -51,6 +51,28 @@ TYPED_TEST(TwoClasses, ShareTheBytesAsGiven)
     }
 }
 
+// The classes alternate again once it is paid for.
+TYPED_TEST(TwoClasses, OneLargeMessageDoesNotMakeForLongBurstsForGood)
+{
+    TwoClassScheduler<TypeParam> scheduler(1, 1, 0.5);
+    scheduler.schedule(0);
+    scheduler.schedule(1);
+    int inARow = 0;
+    Key last = 0;
+    for (int i = 0; i < 20'000; ++i)
+    {
+        const Key key = *scheduler.front();
+        scheduler.pop(i == 100 ? 60'000.0 : 100.0);
+        scheduler.schedule(key);
+        inARow = key == last ? inARow + 1 : 1;
+        last = key;
+        if (i > 10'000)
+        {
+            ASSERT_LE(inARow, 2) << i;
+        }
+    }
+}
+
 // A class that had nothing waiting neither saves up nor finds the other in debt.
 TYPED_TEST(TwoClasses, WhatOneDoesNotUseTheOtherGets)
 {

@@ -209,6 +209,87 @@ TEST(WheelScheduler, AKeyThatBecomesPopularDoesNotWaitForItsOldTurn)
     }
 }
 
+// Its turn was up to 10,000 sends away.
+TEST(WheelScheduler, AWaitingKeyWhoseWeightIsRaisedDoesNotWaitForItsOldTurn)
+{
+    constexpr Key KEYS = 100;
+    std::vector<double> low(KEYS, 1.0);
+    low[7] = 0.01;
+    std::vector<double> high = low;
+    high[7] = 50.0;
+    WheelScheduler scheduler(KEYS, { .weights = low });
+    for (Key key = 0; key < KEYS; ++key)
+    {
+        scheduler.schedule(key);
+    }
+    const auto sendsUntilItsTurn = [&] {
+        int sends = 1;
+        for (; *scheduler.front() != 7; ++sends)
+        {
+            const Key key = *scheduler.front();
+            scheduler.pop();
+            scheduler.schedule(key);
+        }
+        scheduler.pop();
+        scheduler.schedule(7);
+        return sends;
+    };
+    sendsUntilItsTurn();
+    EXPECT_GT(sendsUntilItsTurn(), 5'000);
+    scheduler.setWeights(high);
+    EXPECT_LT(sendsUntilItsTurn(), 10);
+    EXPECT_EQ(scheduler.waiting(), KEYS);
+}
+
+// Another's weight goes up and down with every send, and so does this one's share. It must not gain by each of them.
+TEST(WheelScheduler, WeightsThatChangeAllTheTimeDoNotBringATurnForwardAgainAndAgain)
+{
+    constexpr Key KEYS = 100;
+    constexpr int SENDS = 300'000;
+    std::vector<double> weights(KEYS, 1.0);
+    weights[7] = 0.01;
+    WheelScheduler scheduler(KEYS, { .weights = weights });
+    for (Key key = 0; key < KEYS; ++key)
+    {
+        scheduler.schedule(key);
+    }
+    int sends = 0;
+    for (int i = 0; i < SENDS; ++i)
+    {
+        weights[0] = i % 2 == 0 ? 30.0 : 50.0;
+        scheduler.setWeights(weights);
+        const Key key = *scheduler.front();
+        scheduler.pop();
+        scheduler.schedule(key);
+        sends += key == 7 ? 1 : 0;
+    }
+    const double most = SENDS * 0.01 / (98.0 + 0.01 + 30.0); // its share while the other's weight is low
+    EXPECT_GT(sends, 0.5 * most);
+    EXPECT_LT(sends, 1.2 * most + 2.0);
+}
+
+// The same weights again, or all of them in another unit, change nothing.
+TEST(WheelScheduler, WeightsInTheSameProportionKeepTheOrder)
+{
+    WheelScheduler one(3, { .weights = { 4, 2, 1 } });
+    WheelScheduler other(3, { .weights = { 4, 2, 1 } });
+    for (Key key = 0; key < 3; ++key)
+    {
+        one.schedule(key);
+        other.schedule(key);
+    }
+    for (int i = 0; i < 1'000; ++i)
+    {
+        const Key key = *one.front();
+        ASSERT_EQ(other.front(), key) << i;
+        one.pop();
+        other.pop();
+        one.schedule(key);
+        other.schedule(key);
+        one.setWeights(i % 2 == 0 ? std::vector<double>{ 4, 2, 1 } : std::vector<double>{ 8, 4, 2 });
+    }
+}
+
 // Turns that would run out of 64 bits are set back without a change of order or shares.
 TEST(WheelScheduler, GoesOnWhenTurnsRunOut)
 {

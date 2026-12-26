@@ -293,6 +293,34 @@ TEST(Popularity, FadesToNothingWithoutHarm)
     EXPECT_THROW(popularity.fade(std::nan("")), std::invalid_argument);
 }
 
+// One NaN would make all shares NaN, and with those no flow of DrrScheduler ever has its turn.
+TEST(Popularity, AnUnusableAmountDoesNoHarm)
+{
+    Popularity popularity(3, {});
+    popularity.count(0, 0.0);
+    popularity.count(1, 5.0);
+    for (const double bad : { -1.0, std::nan(""), std::numeric_limits<double>::infinity(), 1e101 })
+    {
+#ifdef NDEBUG
+        popularity.count(0, bad);
+#else
+        GTEST_FLAG_SET(death_test_style, "threadsafe");
+        EXPECT_DEATH(popularity.count(0, bad), "an amount must be");
+#endif
+    }
+    EXPECT_TRUE(popularity.isRebalanceDue());
+    popularity.rebalance();
+    EXPECT_EQ(popularity.bucketOf(0), popularity.bucketOf(2)); // never counted
+    popularity.count(2, 1e100);
+    popularity.rebalance();
+    double sum = 0.0;
+    for (std::uint32_t bucket = 0; bucket < popularity.bucketCount(); ++bucket)
+    {
+        sum += popularity.keysIn(bucket) != 0 ? popularity.shareOf(bucket) : 0.0;
+    }
+    EXPECT_NEAR(sum, 1.0, 1e-9);
+}
+
 TEST(Popularity, TakesWeightsInPlaceOfCounts)
 {
     Popularity popularity(5, { .weights = { 24, 13, 1, 1, 11 } });

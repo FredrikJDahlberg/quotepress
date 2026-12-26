@@ -2,6 +2,11 @@
 
 # quotepress
 
+[![ci](https://github.com/FredrikJDahlberg/quotepress/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FredrikJDahlberg/quotepress/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
+![C++20](https://img.shields.io/badge/C%2B%2B-20-blue?logo=cplusplus)
+![Header-only](https://img.shields.io/badge/header--only-yes-brightgreen)
+
 quotepress provides scheduling methods for financial data, where flows need to be prioritized efficiently and fairly.
 When there is more to send than there is bandwidth for, it decides which flow sends next. Popular flows get more of the
 bandwidth, and no flow is starved. Nothing is conflated unless the application chooses it: it can send every message, or
@@ -134,15 +139,28 @@ It differs from DRR as [published](#references) in these ways:
   whole message: it can go below 0, by less than one message, and the flow pays that back from its next quantums.
 - **A debt stays when the queue empties**, where DRR sets the counter to 0. Otherwise a flow with one message at a time
   would never pay. What is left of a quantum is lost, unless the flow becomes active again before another has its turn.
-  All debts are forgiven when no flow is active.
-- **Quantums can be smaller than a message.** The least popular flow's is the largest cost so far / `rounds`, which is
+  A debt is never more than the largest cost of late, and all are forgiven when no flow is active.
+- **Quantums can be smaller than a message.** The least popular flow's is the largest cost of late / `rounds`, which is
   16 by default. That makes for shorter bursts of the popular flows, but a flow in debt is passed over, so the work for
   a message is not O(1), as it is in DRR with quantums of at least the largest message.
+- **Quantums follow the largest cost of late**, where DRR has a fixed one. After a large message they are larger for at
+  least `rounds` rounds, in which it is paid for, and at most about twice as many. They change only from one round to
+  the next, so the shares stay exact.
+
+`FixedDrrScheduler` is given the largest cost instead, and its quantums stay the same. Use it when that is known, such
+as 1,100 bytes: it is [faster](#cost), and has the right quantums from the first message on. Shares stay exact if a
+message costs more; it is only paid for in more rounds.
+
+```cpp
+FixedDrrScheduler scheduler(keyCount, {}, 16, 1'100.0); // settings; rounds; the largest cost
+AllMessages<FixedDrrScheduler> events(keyCount, 1'100, { .messages = 100'000 }, {}, 16, 1'100.0);
+```
 
 `ExactDrrScheduler` follows the published rule instead: a flow sends only while its deficit counter covers the next
 message, keeps the rest for its next turn, and loses it when its queue empties. It has to know what a message costs
-before it is sent, so it is for `AllMessages`, with a callback that returns the size. Its quantums cover any message, as
-published, unless it is given more `rounds`. A test finds that it sends in the same order as the algorithm of the paper.
+before it is sent, so it is for `AllMessages`, and always charges the size, whatever the callback returns. Its quantums
+cover any message, as published, unless it is given more `rounds`. A test finds that it sends in the same order as the
+algorithm of the paper with such quantums.
 
 ### Weights
 
@@ -237,6 +255,8 @@ scheduler.setWeights({ 30, 50, 15, 5 }); // from now on, such as while Tokyo is 
 - Each flow gets its percentage of the bytes, or of whatever is charged, while all have something to send. What a flow
   does not use goes to the others in proportion to their weights.
 - There must be one above 0 for every flow. They need not add up to 100, as only their proportions matter.
+- `setWeights` takes effect at once: with `WheelScheduler`, a waiting flow whose weight is raised waits for no longer
+  than its new interval. With DRR, a flow first uses what is left of its quantum.
 - They are exact: flows are not put together in buckets, there is no reserve, and `count` does nothing. There can be up
   to 65,536 different weights.
 - With `LatestMessages`, or whenever flows have one message at a time, use `WheelScheduler`, its default: see [Which
@@ -299,6 +319,7 @@ can carry over IPv4. `AllMessages` has one room for all flows; without `perKey`,
 | | Method | Fair between | Suits |
 |---|---|---|---|
 | `DrrScheduler` | DRR | Flows that stay active, by bytes, within a fixed bound | Flows with several messages in their queue |
+| `FixedDrrScheduler` | DRR | As `DrrScheduler` | The same, when the largest cost is known: faster |
 | `ExactDrrScheduler` | DRR with the published rule | As `DrrScheduler` | `AllMessages`, best with 16 `rounds` |
 | `WheelScheduler` | Virtual time for each flow | Flows, by bytes | Flows with one message at a time, or low delays for popular flows |
 | `RoundRobin` | Round robin, without quantums | Flows, by messages | Flows that are too seldom counted to tell apart, with messages of similar sizes |
@@ -330,7 +351,7 @@ scheduler.count(key); // of those that take turns, one that waits then goes befo
 ### Bandwidth
 
 - Shares are of what the callback returns: of bytes if it returns the size, as `fill` does, or of messages if it returns
-  1.
+  1. With `ExactDrrScheduler` they are always of bytes.
 - `OutputLimit` keeps the output queue short, so that what is not yet sent can still be replaced. It is for an output
   that reports what it has finished, and finds its length by itself, in bytes.
 - `RateLimit` is for an output that does not hold the sender back, such as multicast, or an agreed rate. The time is
@@ -482,14 +503,14 @@ longest wait, seed 1:
 | **One flow has 90 % of trades** | | | | |
 | Plain conflation | 0.9 / 1.0 / 15 | 78 / 84 / 243 | 1,102 / 1,123 / 2,353 | 193 / 207 / 2,008 |
 | `DrrScheduler`, charged by update | 0.8 / 0.9 / 80 | 25 / 20 / 784 | 158 / 90 / 3,401 | 192 / 207 / 2,008 |
-| `DrrScheduler`, by size | 0.9 / 0.9 / 62 | 36 / 36 / 1,164 | 212 / 140 / 5,189 | 190 / 204 / 2,134 |
+| `DrrScheduler`, by size | 0.8 / 0.9 / 74 | 36 / 36 / 1,164 | 215 / 141 / 5,313 | 190 / 204 / 2,139 |
 | `WheelScheduler`, by update | 0.4 / 0.4 / 88 | 97 / 2.3 / 6,019 | 284 / 4.9 / 11,315 | 6.8 / 0.2 / 2,625 |
 | `WheelScheduler`, by size | 0.4 / 0.4 / 84 | 125 / 2.3 / 11,039 | 337 / 4.5 / 15,414 | 7.2 / 0.2 / 2,938 |
 | Square root, `WheelScheduler`, by update | 0.4 / 0.5 / 65 | 20 / 13 / 1,245 | 109 / 34 / 3,507 | 8.1 / 4.0 / 2,183 |
 | **Ten flows have 85 %** | | | | |
 | Plain conflation | 0.6 / 0.7 / 24 | 184 / 201 / 492 | 1,159 / 1,190 / 2,488 | 180 / 200 / 2,008 |
 | `DrrScheduler`, charged by update | 0.6 / 0.7 / 179 | 61 / 39 / 1,479 | 235 / 118 / 3,966 | 178 / 198 / 2,008 |
-| `DrrScheduler`, by size | 0.6 / 0.7 / 86 | 81 / 72 / 2,495 | 285 / 171 / 5,717 | 176 / 196 / 2,201 |
+| `DrrScheduler`, by size | 0.6 / 0.7 / 105 | 80 / 71 / 2,496 | 283 / 171 / 5,697 | 176 / 196 / 2,203 |
 | `WheelScheduler`, by update | 0.1 / 0.1 / 153 | 165 / 5.8 / 6,744 | 460 / 17 / 13,390 | 10 / 0.2 / 2,611 |
 | `WheelScheduler`, by size | 0.1 / 0.1 / 221 | 222 / 6.5 / 12,437 | 587 / 16 / 18,269 | 11 / 0.2 / 3,035 |
 | Square root, `WheelScheduler`, by update | 0.2 / 0.2 / 115 | 68 / 40 / 2,092 | 230 / 102 / 4,557 | 16 / 7.7 / 2,307 |
@@ -514,11 +535,11 @@ mean delay of the popular flows' messages when they send 80 % of their share and
 |---|---|---|---|
 | Round robin | 0.27 × / 9 | 0.25 × / 301 | 0.25 × / 5,625 |
 | `WheelScheduler` | 1.00 × / 5 | 1.00 × / 15 | 1.00 × / 265 |
-| `DrrScheduler`, 1 round | 1.00 × / 14 | 1.00 × / 522 | 1.00 × / 3,950 |
-| `DrrScheduler`, 16 rounds | 1.00 × / 6 | 1.00 × / 42 | 1.00 × / 360 |
-| `DrrScheduler`, 64 rounds | 1.00 × / 6 | 1.00 × / 19 | 1.00 × / 278 |
-| `ExactDrrScheduler`, 1 round | 1.00 × / 14 | 1.00 × / 524 | 1.01 × / 3,942 |
-| `ExactDrrScheduler`, 16 rounds | 1.00 × / 5 | 1.00 × / 43 | 1.00 × / 367 |
+| `DrrScheduler`, 1 round | 1.00 × / 11 | 1.00 × / 305 | 1.00 × / 2,264 |
+| `DrrScheduler`, 16 rounds | 1.00 × / 6 | 1.00 × / 28 | 1.00 × / 288 |
+| `DrrScheduler`, 64 rounds | 1.00 × / 5 | 1.00 × / 17 | 1.00 × / 276 |
+| `ExactDrrScheduler`, 1 round | 1.00 × / 11 | 1.00 × / 305 | 1.00 × / 2,258 |
+| `ExactDrrScheduler`, 16 rounds | 1.00 × / 5 | 1.00 × / 29 | 1.00 × / 300 |
 
 A market in which trades set the weights, and other flows become popular every 50,000. Mean delay of the popular flows'
 messages / of the others':
@@ -616,27 +637,30 @@ These are synthetic flows, not recorded ones. Try it on your own before relying 
 
 ## Cost
 
-`quotepress_benchmark` on an Apple M1 Pro, median of nine runs, while all flows wait:
+`quotepress_benchmark` on an Apple M1 Pro, median of three times nine runs, while all flows wait:
 
-| Flows | Buckets | Send, `WheelScheduler` | Send, `DrrScheduler` | Schedule a flow that waits | Count | Rebalance |
-|---|---|---|---|---|---|---|
-| 1,000 | 2 | 34 ns | 21 ns | 2.0 ns | 8 ns | 4.0 µs |
-| 1,000 | 10 | 34 ns | 11 ns | 2.0 ns | 8 ns | 4.2 µs |
-| 1,000 | 20 | 34 ns | 11 ns | 2.0 ns | 8 ns | 4.3 µs |
-| 10,000 | 2 | 40 ns | 26 ns | 2.0 ns | 6 ns | 4.0 µs |
-| 10,000 | 10 | 40 ns | 17 ns | 2.0 ns | 6 ns | 4.2 µs |
-| 10,000 | 20 | 39 ns | 17 ns | 2.0 ns | 6 ns | 4.3 µs |
-| 100,000 | 2 | 43 ns | 29 ns | 2.1 ns | 6 ns | 4.1 µs |
-| 100,000 | 10 | 43 ns | 16 ns | 2.1 ns | 6 ns | 4.2 µs |
-| 100,000 | 20 | 44 ns | 17 ns | 2.1 ns | 6 ns | 4.3 µs |
-| 1,000,000 | 2 | 136 ns | 94 ns | 5.6 ns | 19 ns | 4.1 µs |
-| 1,000,000 | 10 | 104 ns | 31 ns | 5.7 ns | 22 ns | 4.3 µs |
-| 1,000,000 | 20 | 104 ns | 30 ns | 5.6 ns | 21 ns | 4.3 µs |
+| Flows | Buckets | Send, `WheelScheduler` | Send, `DrrScheduler` | Send, `FixedDrrScheduler` | Schedule a flow that waits | Count | Rebalance |
+|---|---|---|---|---|---|---|---|
+| 1,000 | 2 | 34 ns | 26 ns | 21 ns | 1.1 ns | 8 ns | 4.0 µs |
+| 1,000 | 10 | 34 ns | 25 ns | 15 ns | 1.1 ns | 8 ns | 4.2 µs |
+| 1,000 | 20 | 35 ns | 25 ns | 15 ns | 1.1 ns | 8 ns | 4.3 µs |
+| 10,000 | 2 | 41 ns | 30 ns | 27 ns | 1.2 ns | 6 ns | 4.0 µs |
+| 10,000 | 10 | 39 ns | 27 ns | 20 ns | 1.2 ns | 6 ns | 4.2 µs |
+| 10,000 | 20 | 39 ns | 26 ns | 20 ns | 1.2 ns | 7 ns | 4.3 µs |
+| 100,000 | 2 | 44 ns | 34 ns | 29 ns | 1.2 ns | 6 ns | 4.1 µs |
+| 100,000 | 10 | 44 ns | 26 ns | 20 ns | 1.2 ns | 6 ns | 4.3 µs |
+| 100,000 | 20 | 47 ns | 25 ns | 20 ns | 1.2 ns | 6 ns | 4.4 µs |
+| 1,000,000 | 2 | 150 ns | 109 ns | 101 ns | 5.0 ns | 20 ns | 4.1 µs |
+| 1,000,000 | 10 | 117 ns | 47 ns | 39 ns | 5.0 ns | 21 ns | 4.3 µs |
+| 1,000,000 | 20 | 114 ns | 48 ns | 40 ns | 5.0 ns | 21 ns | 4.3 µs |
 
 A send is a `poll` of one flow that has more to send, without making a message. The flows are in random order, and the
 time is taken after three sends per flow. The wheel takes time because it moves flows between its levels, and varies
 with memory more than with buckets. DRR passes over flows that are in debt, so its time depends on the weights and on
-`rounds`: about eight for each send with 2 buckets here, and one or two with 10. With 1 round it goes past few.
+`rounds`: about eight for each send with 2 buckets here, and about three with 10. With 1 round it goes past few.
+
+`FixedDrrScheduler` passes over as many, but does not keep track of the largest cost. Most of what it saves is not that
+work: its code is small enough here that the compiler puts it in line. In another program that can differ.
 
 In `DrrScheduler`, a flow that is unscheduled leaves a hole in the active list. If at least as many are unscheduled as
 there are flows before the list has gone round, one `schedule` has to close the holes. That took 3 µs with 1,000 flows,
@@ -647,8 +671,8 @@ The same with a message, of a quarter of the largest size up to all of it, for 1
 
 | Largest | `WheelScheduler`, written once into the output | `LatestMessages`, copied in and out | `AllMessages`, copied in and out |
 |---|---|---|---|
-| 64 bytes | 41 ns | 78 ns | 48 ns |
-| 1,100 bytes | 45 ns | 90 ns | 68 ns |
+| 64 bytes | 41 ns | 76 ns | 48 ns |
+| 1,100 bytes | 45 ns | 100 ns | 69 ns |
 
 ## Build
 

@@ -139,13 +139,15 @@ class AllMessages
     /**
      * To be called when the message that the last front() gave has been sent. Once for each front() that gave one.
      *
-     * @param cost 1 to charge all alike, or the size for shares of the bytes
+     * @param cost 1 to charge all alike, or the size for shares of the bytes. ExactDrrScheduler always charges the
+     * size, as that is what it was told that the message would take.
      */
     void pop(const double cost = 1.0)
     {
         assert(m_queues[m_front].size != 0 && "pop() without front()");
+        const double charge = chargeOf(m_front, cost);
         removeFirstOf(m_front);
-        m_scheduler.pop(cost);
+        m_scheduler.pop(charge);
         if (m_queues[m_front].size != 0)
         {
             m_scheduler.schedule(m_front);
@@ -157,6 +159,7 @@ class AllMessages
      * callback throws.
      *
      * @param send called with a Message, and returns what sending took, or 0 if it could not. It may offer and count.
+     * With ExactDrrScheduler, whatever is above 0 charges the size: see pop().
      * @return how many were sent
      */
     template<typename Send>
@@ -166,13 +169,15 @@ class AllMessages
             const auto cost = static_cast<double>(send(firstOf(key)));
             if (cost > 0.0)
             {
+                const double charge = chargeOf(key, cost);
                 removeFirstOf(key);
                 if (m_queues[key].size != 0)
                 {
                     m_scheduler.schedule(key);
                 }
+                return charge;
             }
-            return cost;
+            return 0.0;
         });
     }
 
@@ -223,6 +228,8 @@ class AllMessages
 
   private:
     static constexpr std::uint32_t NONE = std::numeric_limits<std::uint32_t>::max();
+    /** Whether the scheduler has to know what a message costs before it is sent. */
+    static constexpr bool IS_ANNOUNCED = requires(AnyScheduler& scheduler) { scheduler.announce(0, 1.0); };
 
     struct Place
     {
@@ -248,6 +255,19 @@ class AllMessages
         return { key, { bytesAt(place), m_places[place].size } };
     }
 
+    /** What the first message of the flow is charged, if the application says that it cost this. */
+    [[nodiscard]] double chargeOf(const Key key, const double cost) const
+    {
+        if constexpr (IS_ANNOUNCED)
+        {
+            return static_cast<double>(m_places[m_queues[key].first].size);
+        }
+        else
+        {
+            return cost;
+        }
+    }
+
     void removeFirstOf(const Key key)
     {
         auto& queue = m_queues[key];
@@ -262,7 +282,7 @@ class AllMessages
 
     void announceFirstOf(const Key key)
     {
-        if constexpr (requires { m_scheduler.announce(key, 0.0); })
+        if constexpr (IS_ANNOUNCED)
         {
             const auto& queue = m_queues[key];
             m_scheduler.announce(key, queue.size == 0 ? 0.0 : static_cast<double>(m_places[queue.first].size));
