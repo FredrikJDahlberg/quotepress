@@ -4,17 +4,17 @@
 
 The simulations are of market data: the flows are instruments, and trades make them popular.
 
-**With the same bandwidth, the traded instruments get more of their updates through, and fresher ones: up to 60 times
-more in this made-up market.** Its trading is very concentrated: the traded instruments are the ten of 2,000 that have
+**The data of the traded instruments is much fresher with the same bandwidth, above all in bursts, and more of their
+updates get through.** This made-up market is very concentrated: the traded instruments are the ten of 2,000 that have
 85 % of the trades. Where trading is more spread out, they gain less: try it [with your own
-market](#a-market-that-was-measured). How many of their updates were sent, instead of merged into
-newer ones / the p50, p99 and p99.9 of their age at a trade, in sends, for seed 1:
+market](#a-market-that-was-measured). The p50, p99 and p99.9 of the age of their data at a trade, in sends / how many of
+their updates were sent, instead of merged into newer ones, for seed 1:
 
 | | Load 1.2 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
-| Plain conflation | 60 % / 0.0 / 18 / 24 | 4.2 % / 126 / 286 / 316 | 0.5 % / 552 / 1,089 / 1,121 | 76 % / 0.0 / 1,874 / 1,975 |
-| **By count, limits 10 and 100** | 83 % / 0.0 / 5.7 / 8.4 | 56 % / 0.1 / 13 / 17 | 32 % / 4.0 / 18 / 23 | 96 % / 0.0 / 5.2 / 9.5 |
-| Square root, limits 10 and 100 | 66 % / 0.0 / 13 / 17 | 19 % / 18 / 58 / 66 | 6.2 % / 42 / 105 / 120 | 83 % / 0.0 / 95 / 123 |
+| Plain conflation | 0.0 / 18 / 24 / 60 % | 126 / 286 / 316 / 4.2 % | 552 / 1,089 / 1,121 / 0.5 % | 0.0 / 1,874 / 1,975 / 76 % |
+| **By count, the default** | 0.0 / 5.7 / 11 / 87 % | 0.0 / 18 / 31 / 63 % | 2.4 / 31 / 48 / 36 % | 0.0 / 2.6 / 10 / 97 % |
+| Square root, limits 10 and 100 | 0.0 / 13 / 17 / 66 % | 18 / 58 / 66 / 19 % | 42 / 105 / 120 / 6.2 % | 0.0 / 95 / 123 / 83 % |
 
 The schedulers conflate nothing: here the application has chosen to keep only the latest update of each flow, as with
 `LatestMessages`. More updates sent is data of a higher resolution. The load is updates per send, so at a load of 4
@@ -39,8 +39,8 @@ One flow has 90 % of the trades:
 | | Load 1.2 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
 | Plain conflation | 49 % / 0.9 / 7.4 / 11 / 17 | 99 % / 77 / 191 / 221 / 250 | 100 % / 531 / 1,058 / 1,090 / 1,137 | 29 % / 0.0 / 1,902 / 1,988 / 2,000 |
-| **By count, limits 10 and 100** | 26 % / 0.3 / 2.4 / 3.1 / 858 | 49 % / 1.0 / 3.7 / 4.8 / 3,433 | 72 % / 1.4 / 4.6 / 5.8 / 4,936 | 8 % / 0.0 / 1.8 / 2.6 / 2,590 |
-| By count, 20 buckets | 25 % / 0.2 / 2.2 / 2.9 / 1,098 | 44 % / 0.9 / 3.3 / 4.4 / 4,698 | 66 % / 1.3 / 3.8 / 4.9 / 8,113 | 7 % / 0.0 / 1.8 / 2.7 / 2,685 |
+| By count, limits 10 and 100 | 26 % / 0.3 / 2.4 / 3.1 / 858 | 49 % / 1.0 / 3.7 / 4.8 / 3,433 | 72 % / 1.4 / 4.6 / 5.8 / 4,936 | 8 % / 0.0 / 1.8 / 2.6 / 2,590 |
+| **By count, 20 buckets, the default** | 25 % / 0.2 / 2.2 / 2.9 / 1,098 | 44 % / 0.9 / 3.3 / 4.4 / 4,698 | 66 % / 1.3 / 3.8 / 4.9 / 8,113 | 7 % / 0.0 / 1.8 / 2.7 / 2,685 |
 | By count, limits from a past day | 25 % / 0.2 / 2.1 / 2.8 / 1,079 | 44 % / 0.9 / 3.2 / 4.3 / 4,618 | 66 % / 1.3 / 3.7 / 5.2 / 8,045 | 7 % / 0.0 / 1.7 / 2.4 / 2,682 |
 | Square root, limits 10 and 100 | 36 % / 0.5 / 3.8 / 5.7 / 164 | 90 % / 5.6 / 16 / 19 / 789 | 98 % / 15 / 37 / 44 / 1,803 | 24 % / 0.0 / 34 / 39 / 2,083 |
 | Square root, 20 buckets | 36 % / 0.5 / 3.7 / 5.3 / 227 | 88 % / 4.7 / 15 / 18 / 1,005 | 97 % / 11 / 31 / 37 / 2,064 | 23 % / 0.0 / 27 / 36 / 2,175 |
@@ -50,8 +50,8 @@ Ten flows have 85 %:
 | | Load 1.2 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
 | Plain conflation | 40 % / 0.0 / 18 / 24 / 41 | 96 % / 126 / 286 / 316 / 348 | 100 % / 552 / 1,089 / 1,121 / 1,166 | 24 % / 0.0 / 1,874 / 1,975 / 2,000 |
-| **By count, limits 10 and 100** | 17 % / 0.0 / 5.7 / 8.4 / 1,457 | 44 % / 0.1 / 13 / 17 / 3,840 | 68 % / 4.0 / 18 / 23 / 5,798 | 4 % / 0.0 / 5.2 / 9.5 / 2,616 |
-| By count, 20 buckets | 13 % / 0.0 / 5.7 / 11 / 2,165 | 37 % / 0.0 / 18 / 31 / 6,081 | 64 % / 2.4 / 31 / 48 / 9,217 | 3 % / 0.0 / 2.6 / 10 / 2,764 |
+| By count, limits 10 and 100 | 17 % / 0.0 / 5.7 / 8.4 / 1,457 | 44 % / 0.1 / 13 / 17 / 3,840 | 68 % / 4.0 / 18 / 23 / 5,798 | 4 % / 0.0 / 5.2 / 9.5 / 2,616 |
+| **By count, 20 buckets, the default** | 13 % / 0.0 / 5.7 / 11 / 2,165 | 37 % / 0.0 / 18 / 31 / 6,081 | 64 % / 2.4 / 31 / 48 / 9,217 | 3 % / 0.0 / 2.6 / 10 / 2,764 |
 | By count, limits from a past day | 13 % / 0.0 / 5.5 / 11 / 2,090 | 37 % / 0.0 / 17 / 30 / 5,942 | 64 % / 2.4 / 29 / 42 / 9,061 | 3 % / 0.0 / 2.7 / 11 / 2,759 |
 | Square root, limits 10 and 100 | 34 % / 0.0 / 13 / 17 / 365 | 81 % / 18 / 58 / 66 / 1,284 | 94 % / 42 / 105 / 120 / 2,056 | 17 % / 0.0 / 95 / 123 / 2,199 |
 | Square root, 20 buckets | 32 % / 0.0 / 14 / 20 / 532 | 79 % / 14 / 66 / 88 / 1,580 | 93 % / 30 / 125 / 163 / 2,478 | 16 % / 0.0 / 77 / 136 / 2,311 |
