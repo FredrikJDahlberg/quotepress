@@ -186,8 +186,8 @@ int main(const int argumentCount, const char* const* const arguments)
             show("root, by size", true, WheelScheduler(KEYS, byRoot));
             show("wheel, by update", false, WheelScheduler(KEYS, limits));
             show("wheel, by size", true, WheelScheduler(KEYS, limits));
-            show("DRR, 10, by size", true, DrrScheduler(KEYS));
-            show("wheel, 10, by size", true, WheelScheduler(KEYS));
+            show("DRR, 20, by size", true, DrrScheduler(KEYS));
+            show("wheel, 20, by size", true, WheelScheduler(KEYS));
         }
     }
 }

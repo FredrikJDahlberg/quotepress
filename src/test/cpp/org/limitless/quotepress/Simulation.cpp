@@ -268,8 +268,8 @@ void simulateMeasured(Market market, const std::uint64_t seed, const double send
             char text[16];
             std::snprintf(text, sizeof text, "%.1f", load);
             for (const auto& [name, settings] :
-                 { Way{ "plain conflation", { .buckets = 1 } }, Way{ "by count, 10", {} },
-                   Way{ "limits 10, 100", { .limits = { 10, 100 } } }, Way{ "square root, 10", { .exponent = 0.5 } } })
+                 { Way{ "plain conflation", { .buckets = 1 } }, Way{ "by count, 20", {} },
+                   Way{ "limits 10, 100", { .limits = { 10, 100 } } }, Way{ "square root, 20", { .exponent = 0.5 } } })
             {
                 show(text, name,
                      simulate(market,
@@ -301,12 +301,12 @@ int main(const int argumentCount, const char* const* const arguments)
                                        { "All keys trade alike", std::vector(KEYS, 1.0 / KEYS) } };
     const std::vector<Way> ways{ { "plain conflation", { .buckets = 1 } },
                                  { "by count, 2", { .buckets = 2 } },
-                                 { "by count, 10", {} },
-                                 { "by count, 20", { .buckets = 20 } },
+                                 { "by count, 10", { .buckets = 10 } },
+                                 { "by count, 20", {} },
                                  { "limits 10, 100", { .limits = { 10, 100 } } },
                                  { "limits by factor, 10", {} },
                                  { "limits from past day", {} },
-                                 { "square root, 10", { .exponent = 0.5 } },
+                                 { "square root, 20", { .exponent = 0.5 } },
                                  { "root, limits 10, 100", { .limits = { 10, 100 }, .exponent = 0.5 } } };
     // By factor and from the past day are filled in for each market.
 

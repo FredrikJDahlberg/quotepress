@@ -40,10 +40,10 @@ One flow has 90 % of the trades:
 |---|---|---|---|---|
 | Plain conflation | 49 % / 0.9 / 7.4 / 11 / 17 | 99 % / 77 / 191 / 221 / 250 | 100 % / 531 / 1,058 / 1,090 / 1,137 | 29 % / 0.0 / 1,902 / 1,988 / 2,000 |
 | **By count, limits 10 and 100** | 26 % / 0.3 / 2.4 / 3.1 / 858 | 49 % / 1.0 / 3.7 / 4.8 / 3,433 | 72 % / 1.4 / 4.6 / 5.8 / 4,936 | 8 % / 0.0 / 1.8 / 2.6 / 2,590 |
-| By count, 10 buckets | 25 % / 0.2 / 2.2 / 2.9 / 1,092 | 44 % / 0.9 / 3.2 / 4.5 / 4,640 | 66 % / 1.3 / 3.7 / 5.1 / 7,972 | 7 % / 0.0 / 1.7 / 2.5 / 2,694 |
-| By count, limits from a past day | 29 % / 0.4 / 3.1 / 4.5 / 1,112 | 61 % / 1.4 / 11 / 15 / 4,509 | 78 % / 1.9 / 19 / 24 / 8,037 | 14 % / 0.0 / 12 / 23 / 2,688 |
+| By count, 20 buckets | 25 % / 0.2 / 2.2 / 2.9 / 1,098 | 44 % / 0.9 / 3.3 / 4.4 / 4,698 | 66 % / 1.3 / 3.8 / 4.9 / 8,113 | 7 % / 0.0 / 1.8 / 2.7 / 2,685 |
+| By count, limits from a past day | 25 % / 0.2 / 2.1 / 2.8 / 1,079 | 44 % / 0.9 / 3.2 / 4.3 / 4,618 | 66 % / 1.3 / 3.7 / 5.2 / 8,045 | 7 % / 0.0 / 1.7 / 2.4 / 2,682 |
 | Square root, limits 10 and 100 | 36 % / 0.5 / 3.8 / 5.7 / 164 | 90 % / 5.6 / 16 / 19 / 789 | 98 % / 15 / 37 / 44 / 1,803 | 24 % / 0.0 / 34 / 39 / 2,083 |
-| Square root, 10 buckets | 35 % / 0.5 / 3.6 / 4.9 / 236 | 88 % / 4.6 / 14 / 17 / 997 | 97 % / 11 / 31 / 37 / 2,048 | 23 % / 0.0 / 27 / 35 / 2,162 |
+| Square root, 20 buckets | 36 % / 0.5 / 3.7 / 5.3 / 227 | 88 % / 4.7 / 15 / 18 / 1,005 | 97 % / 11 / 31 / 37 / 2,064 | 23 % / 0.0 / 27 / 36 / 2,175 |
 
 Ten flows have 85 %:
 
@@ -51,27 +51,27 @@ Ten flows have 85 %:
 |---|---|---|---|---|
 | Plain conflation | 40 % / 0.0 / 18 / 24 / 41 | 96 % / 126 / 286 / 316 / 348 | 100 % / 552 / 1,089 / 1,121 / 1,166 | 24 % / 0.0 / 1,874 / 1,975 / 2,000 |
 | **By count, limits 10 and 100** | 17 % / 0.0 / 5.7 / 8.4 / 1,457 | 44 % / 0.1 / 13 / 17 / 3,840 | 68 % / 4.0 / 18 / 23 / 5,798 | 4 % / 0.0 / 5.2 / 9.5 / 2,616 |
-| By count, 10 buckets | 14 % / 0.0 / 6.9 / 20 / 2,025 | 39 % / 0.0 / 34 / 58 / 5,861 | 66 % / 2.7 / 61 / 87 / 8,838 | 3 % / 0.0 / 3.1 / 16 / 2,748 |
-| By count, limits from a past day | 13 % / 0.0 / 5.6 / 12 / 2,029 | 38 % / 0.0 / 26 / 45 / 5,795 | 65 % / 2.6 / 41 / 73 / 8,869 | 3 % / 0.0 / 3.2 / 14 / 2,762 |
+| By count, 20 buckets | 13 % / 0.0 / 5.7 / 11 / 2,165 | 37 % / 0.0 / 18 / 31 / 6,081 | 64 % / 2.4 / 31 / 48 / 9,217 | 3 % / 0.0 / 2.6 / 10 / 2,764 |
+| By count, limits from a past day | 13 % / 0.0 / 5.5 / 11 / 2,090 | 37 % / 0.0 / 17 / 30 / 5,942 | 64 % / 2.4 / 29 / 42 / 9,061 | 3 % / 0.0 / 2.7 / 11 / 2,759 |
 | Square root, limits 10 and 100 | 34 % / 0.0 / 13 / 17 / 365 | 81 % / 18 / 58 / 66 / 1,284 | 94 % / 42 / 105 / 120 / 2,056 | 17 % / 0.0 / 95 / 123 / 2,199 |
-| Square root, 10 buckets | 33 % / 0.0 / 14 / 27 / 485 | 80 % / 14 / 82 / 116 / 1,545 | 94 % / 32 / 168 / 221 / 2,483 | 16 % / 0.0 / 83 / 187 / 2,293 |
+| Square root, 20 buckets | 32 % / 0.0 / 14 / 20 / 532 | 79 % / 14 / 66 / 88 / 1,580 | 93 % / 30 / 125 / 163 / 2,478 | 16 % / 0.0 / 77 / 136 / 2,311 |
 
 Bursts are of an update for every flow, each 10,000 sends, at a load of 0.5 otherwise.
 
-- **By count, the default, merges the least of what popular flows send.** At twice what can be sent, 39 to 49 % with
-  ten buckets or limits of 10 and 100, and 80 % or more with the square root or plain conflation.
+- **By count, the default, merges the least of what popular flows send.** At twice what can be sent, 37 to 49 % with
+  20 buckets or limits of 10 and 100, and 79 % or more with the square root or plain conflation.
 - **Their data is the freshest too.** At a load of 4, the p99 of the ten dominant flows is 18 sends with limits of 10
-  and 100, 105 to 168 with the square root, and 1,089 with plain conflation.
+  and 100, 105 to 125 with the square root, and 1,089 with plain conflation.
 - **The others pay for it when overloaded.** They wait for thousands of sends. At a load of 4, the p99 of all trades is
-  3,000 to 4,000 with ten buckets or limits of 10 and 100, against less than 1,100 with plain conflation.
+  3,000 to 4,300 with 20 buckets or limits of 10 and 100, against less than 1,100 with plain conflation.
 - Set `exponent` to 0.5 if the oldest data of all flows matters more than the popular flows. At loads of 2 and 4, the
   p99 of all trades is then much lower than by count: about a third of it at a load of 4.
-- Ten buckets merge somewhat less of the dominant flows' updates than limits of 10 and 100. With the limits, the longest
-  waits are shorter, and when ten flows dominate and it is overloaded, so is their p99: 18 instead of 61 at a load of 4.
+- 20 buckets merge somewhat less of the dominant flows' updates than limits of 10 and 100. With the limits, the longest
+  waits are shorter, and when ten flows dominate and it is overloaded, so is their p99: 18 instead of 31 at a load of 4.
 - When all flows trade alike there is nothing to gain. Limits that follow the counts then make for longer waits, up to
-  8,356 sends.
-- At the opening, history spares the dominant flow: 65 % of its updates are merged, instead of 86 %, and the p99 of its
-  age is 3.6 instead of 16. History that points at the wrong flow is worse than none (96 % and 199).
+  8,869 sends.
+- At the opening, history spares the dominant flow: 65 % of its updates are merged, instead of 85 %, and the p99 of its
+  age is 3.7 instead of 16. History that points at the wrong flow is worse than none (92 % and 30).
 
 Updates of different sizes, every other flow's seven times as large as those of the rest, at four times what can be
 sent. How many of the dominant flows' updates were merged / the p50, p99 and p99.9 of their age, in sends of an average
@@ -80,9 +80,9 @@ update:
 | | One flow, large updates | One flow, small updates | Ten flows, first large | Ten flows, first small |
 |---|---|---|---|---|
 | Plain conflation | 100 % / 284 / 574 / 602 | 100 % / 1,011 / 2,049 / 2,101 | 99 % / 483 / 960 / 1,005 | 100 % / 617 / 1,249 / 1,296 |
-| Charged by update | 69 % / 1.7 / 4.6 / 6.0 | 72 % / 1.0 / 6.1 / 8.3 | 66 % / 3.1 / 72 / 104 | 67 % / 2.7 / 72 / 114 |
-| Charged by the square root of the size | 70 % / 1.7 / 4.8 / 6.3 | 62 % / 0.6 / 4.5 / 6.7 | 60 % / 2.1 / 62 / 116 | 58 % / 1.3 / 64 / 116 |
-| Charged by size | 71 % / 1.8 / 5.0 / 6.2 | 54 % / 0.4 / 3.7 / 5.3 | 55 % / 1.5 / 80 / 148 | 51 % / 0.6 / 91 / 166 |
+| Charged by update | 69 % / 1.7 / 4.6 / 6.1 | 72 % / 1.0 / 6.3 / 8.7 | 64 % / 2.6 / 33 / 50 | 67 % / 2.7 / 37 / 52 |
+| Charged by the square root of the size | 70 % / 1.7 / 4.8 / 6.2 | 63 % / 0.6 / 4.5 / 6.8 | 58 % / 1.9 / 32 / 51 | 57 % / 1.2 / 36 / 57 |
+| Charged by size | 71 % / 1.8 / 5.0 / 6.6 | 55 % / 0.5 / 3.8 / 5.3 | 54 % / 1.5 / 38 / 72 | 50 % / 0.6 / 48 / 89 |
 
 Charging by size merges fewer of the dominant flows' updates, unless the only dominant flow has the large ones. The
 longest waits are then about twice as long. Charge by size where the shares of bandwidth themselves matter.
@@ -134,7 +134,7 @@ longest wait, seed 1:
 - When overloaded, books in general are fresher with `DrrScheduler` and wait less than with the wheel, which gives the
   popular ones more. At a load of 2 with one dominant book, the wheel makes them older than plain conflation does.
 - The wheel's strength is precision: a test finds each flow within 1 % of its share of the bytes, whatever the sizes.
-- Limits that follow the counts, charged by size, can make for very long waits: up to 28,083.
+- Limits that follow the counts, charged by size, can make for very long waits: up to 28,126.
 
 ## Queues: when every message is kept
 
@@ -160,17 +160,17 @@ messages / of the others':
 | | Load 0.7 | Load 0.95 | Load 0.7 and bursts |
 |---|---|---|---|
 | Round robin | 2.9 / 2.7 | 27 / 8 | 1,076 / 558 |
-| `WheelScheduler` | 1.9 / 3.5 | 4.5 / 25 | 352 / 922 |
-| `DrrScheduler` | 2.7 / 2.9 | 12 / 19 | 544 / 825 |
-| `ExactDrrScheduler`, 1 round | 2.7 / 2.9 | 13 / 18 | 476 / 827 |
-| `ExactDrrScheduler`, 16 rounds | **1.9** / 3.0 | **4.5** / 17 | **269** / 681 |
+| `WheelScheduler` | 1.9 / 3.5 | **3.9** / 26 | 333 / 930 |
+| `DrrScheduler` | 2.7 / 2.9 | 12 / 20 | 523 / 835 |
+| `ExactDrrScheduler`, 1 round | 2.7 / 2.9 | 13 / 18 | 470 / 831 |
+| `ExactDrrScheduler`, 16 rounds | **1.9** / 3.0 | 4.4 / 18 | **257** / 686 |
 
 - With one round, the two rules of DRR give nearly the same delays. With 16, the published rule is much better for the
   popular flows. Most flows have one message at a time here. With `DrrScheduler`, a flow without debt sends that at its
   first turn, whatever its weight. With the published rule, it has to wait until its quantums cover the message, which
   takes a popular flow fewer rounds.
 - It also favors small messages, which are covered sooner. That is part of the gain, but not all: with messages of one
-  size, the popular flows' delay at load 0.95 is 3.3 instead of 8.4.
+  size, the popular flows' delay at load 0.95 is 3.2 instead of 8.1.
 - When the popular flows compete with others that always have more to send, as in the table before, the rules differ
   little.
 
@@ -185,18 +185,18 @@ Mean age, in sends, of the warrants that trade now: for how long a newer price h
 | | Counts halved every | All kept, load 0.9 | Latest, load 0.9 | Latest, load 2 | Latest, load 4 |
 |---|---|---|---|---|---|
 | Round robin | | 141 | 13 | 513 | 1,829 |
-| `WheelScheduler` | never | 19 | 2.2 | 114 | 447 |
-| | 400,000 | **13** | **1.6** | **79** | **329** |
-| | 100,000 | 14 | 1.9 | 97 | 421 |
-| | 25,000 | 38 | 4.8 | 240 | 940 |
-| `DrrScheduler` | never | 31 | 11 | 187 | 651 |
-| | 400,000 | 25 | 10 | 163 | 573 |
-| | 100,000 | 29 | 12 | 218 | 786 |
-| | 25,000 | 55 | 17 | 331 | 1,301 |
+| `WheelScheduler` | never | 11 | 1.2 | 65 | 279 |
+| | 400,000 | 11 | 1.3 | 68 | 296 |
+| | 100,000 | 12 | 1.6 | 89 | 392 |
+| | 25,000 | 37 | 4.9 | 237 | 927 |
+| `DrrScheduler` | never | 22 | 9.2 | 154 | 526 |
+| | 400,000 | 23 | 9.8 | 149 | 541 |
+| | 100,000 | 28 | 12 | 219 | 763 |
+| | 25,000 | 54 | 17 | 331 | 1,274 |
 
 - `WheelScheduler` keeps the traded warrants the freshest, also when every change is kept.
-- Halving every 17 trades of a warrant that trades helps with every scheduler and load. Every 4 is no clear gain, and
-  every one is worse than never.
+- Halving every 17 trades of a warrant that trades is no clear gain, although which warrants trade changes. Every 4 is
+  worse than never, and every one is much worse.
 
 A common alternative is to conflate with a fixed hold-back time, alike for all. Time is divided into periods. The first
 change of a warrant in a period is sent at once. Those that follow are held back, and sent as one message at its end.
@@ -207,11 +207,11 @@ that is about the best for each load, and counts halved every 400,000 sends:
 |---|---|---|---|
 | Fixed hold-back, period of 800, 9,000 and 17,000 sends | 56 / 57 | 2,719 / 2,686 | 7,658 / 7,590 |
 | Round robin | 13 / 13 | 513 / 511 | 1,829 / 1,818 |
-| `WheelScheduler` | **1.6** / 16 | **79** / 641 | **329** / 2,194 |
-| `DrrScheduler` | 10 / 23 | 163 / 522 | 573 / 1,823 |
+| `WheelScheduler` | **1.3** / 16 | **68** / 640 | **296** / 2,195 |
+| `DrrScheduler` | 9.8 / 23 | 149 / 522 | 541 / 1,824 |
 
 - **A fixed hold-back makes the traded warrants wait as long as those that nobody trades.** The wheel makes the others
-  wait up to 25 % longer than round robin does, for traded warrants that are 6 to 8 times as fresh.
+  wait up to 25 % longer than round robin does, for traded warrants that are 6 to 10 times as fresh.
 - **The period has to suit the load.** With 9,000 sends at a load of 4, more is let through than can be sent, and the
   ages grow for as long as that lasts. With 17,000 at a load of 2, they are twice what they need to be. The schedulers
   have no period: with only the latest price kept, a change is merged only if it waits because the output is busy.
@@ -232,10 +232,10 @@ of seeds 1 to 4:
 | Messages a second | 50,000 | 100,000 | 200,000 |
 |---|---|---|---|
 | One round robin | 5,388 / 466 | 1,141 / 185 | 170 / 66 |
-| One `WheelScheduler` | 27 / 1,582 | 2.1 / 325 | 0.4 / 88 |
-| One `DrrScheduler` | 83 / 1,422 | 32 / 278 | 13 / 78 |
+| One `WheelScheduler` | 26 / 1,589 | 2.1 / 325 | 0.4 / 88 |
+| One `DrrScheduler` | 81 / 1,425 | 32 / 277 | 13 / 78 |
 | **Two classes, 80 %** | **0.07** / 1,463 | **0.02** / 280 | **0.01** / 75 |
-| Two classes, 50 % | 979 / 1,090 | 0.04 / 280 | 0.01 / 75 |
+| Two classes, 50 % | 973 / 1,090 | 0.04 / 280 | 0.01 / 75 |
 
 - With two classes, the ordinary books do not notice how many warrants there are or how often they are quoted, nor when
   thousands of them change at once.

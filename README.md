@@ -241,7 +241,7 @@ market where ten of 2,000 instruments have 85 % of the trades, and less where tr
 for it when there is more to send than the output can take. See [the simulations](docs/simulations.md), which can also be
 run [with your own market](docs/simulations.md#a-market-that-was-measured).
 
-A send takes 15 to 47 ns on an Apple M1 Pro with up to 100,000 flows, without making the message. See
+A send takes 15 to 49 ns on an Apple M1 Pro with up to 100,000 flows, without making the message. See
 [the measurements](docs/performance.md).
 
 ## More to read
