@@ -6,9 +6,9 @@ quotepress provides scheduling methods for financial data, where flows need to b
 When there is more to send than there is bandwidth for, it decides which flow sends next. Popular flows get more of the
 bandwidth, and no flow is starved.
 
-There are two methods: deficit round robin (DRR) with weights that follow how popular the flows are, and a scheduler
-that uses virtual time instead of rounds. A flow is whatever has messages of its own, such as an instrument or an
-account. What makes one popular is up to the application: trades, for example.
+There are two methods: deficit round robin (DRR), and a scheduler that uses virtual time instead of rounds. A flow is
+whatever has messages of its own, such as an instrument or an account. Its weight follows how popular it is, by
+whatever the application counts, such as trades, or [is given](#weights-that-are-given), as for currencies.
 
 A header-only C++20 library without dependencies.
 
@@ -85,6 +85,8 @@ The weights are the same for all schedulers that have any:
   that all flows share alike. For this, every flow counts one more than it was counted. A flow's weight is its bucket's
   share divided by the flows in it.
 
+They can also be [given](#weights-that-are-given), and then nothing is counted.
+
 ### Virtual time for each flow
 
 `WheelScheduler` is not DRR: it has no rounds, no quantums and no deficit counters. It is close to start-time fair
@@ -146,6 +148,28 @@ scheduler.poll(16, [&](const Key key) -> std::size_t {
     return size; // what it cost; return 1 to charge all alike
 });
 ```
+
+### Weights that are given
+
+Some flows are known to matter more, but there is nothing to count. Most trades in currencies, for example, are not
+published. Then give each flow a weight, such as in percent:
+
+```cpp
+enum : Key { EURUSD, USDJPY, GBPUSD, EURSEK };
+
+WheelScheduler scheduler(4, { .weights = { 50, 30, 15, 5 } });
+
+scheduler.setWeights(std::vector<double>{ 30, 50, 15, 5 }); // from now on, such as while Tokyo is open
+```
+
+- Each flow gets its percentage of the bytes, or of whatever is charged, while all have something to send. What a flow
+  does not use goes to the others in proportion to their weights.
+- There must be one above 0 for every flow. They need not add up to 100, as only their proportions matter.
+- They are exact: flows are not put together in buckets, there is no reserve, and `count` does nothing. There can be up
+  to 65,536 different weights.
+- With `LatestMessages`, or whenever flows have one message at a time, use `WheelScheduler`, its default: see [Which
+  scheduler](#which-scheduler).
+- `AllMessages`, `LatestMessages` and `TwoClassScheduler` take them too, the last for its weighted flows only.
 
 ### Strategies for what waits
 
@@ -281,6 +305,7 @@ counted, such as at night.
 
 | Setting | Default | |
 |---|---|---|
+| `weights` | none | One for each flow, [in place of counts](#weights-that-are-given). The other settings are then not used |
 | `limits` | none | The counts from which buckets 1, 2 and so on start; rounded to within about 6 % |
 | `buckets` | 10 | 1 to 64, if no limits are given |
 | `reserve` | 0.1 | A waiting flow is sent within about flows / reserve sends if costs are equal; with `WheelScheduler`, up to 1.5 times that while the counts change |

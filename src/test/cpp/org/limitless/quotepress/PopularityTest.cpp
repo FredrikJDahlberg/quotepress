@@ -292,5 +292,45 @@ TEST(Popularity, FadesToNothingWithoutHarm)
     EXPECT_THROW(popularity.fade(std::nan("")), std::invalid_argument);
 }
 
+TEST(Popularity, TakesWeightsInPlaceOfCounts)
+{
+    Popularity popularity(5, { .weights = { 24, 13, 1, 1, 11 } });
+    EXPECT_TRUE(popularity.hasWeights());
+    const std::vector<std::uint32_t> buckets{ 3, 2, 0, 0, 1 }; // those with the same weight share one
+    EXPECT_EQ(bucketsOf(popularity), buckets);
+    EXPECT_NEAR(popularity.shareOf(3), 0.48, 1e-12);
+    EXPECT_NEAR(popularity.shareOf(0), 0.04, 1e-12);
+    EXPECT_NEAR(popularity.leastShare(), 0.02, 1e-12);
+    EXPECT_TRUE(popularity.limits().empty());
+
+    popularity.count(2, 1e6);
+    EXPECT_FALSE(popularity.isRebalanceDue());
+    popularity.rebalance();
+    popularity.fade(0.5);
+    EXPECT_EQ(bucketsOf(popularity), buckets);
+    EXPECT_NEAR(popularity.shareOf(3), 0.48, 1e-12);
+}
+
+TEST(Popularity, RejectsBadWeights)
+{
+    EXPECT_THROW(Popularity(2, { .weights = { 1 } }), std::invalid_argument);
+    EXPECT_THROW(Popularity(2, { .weights = { 1, 0 } }), std::invalid_argument);
+    EXPECT_THROW(Popularity(2, { .weights = { 1, 1 }, .limits = { 10 } }), std::invalid_argument);
+    Popularity popularity(2, { .weights = { 3, 1 } });
+    for (const double bad : { 0.0, -1.0, std::nan(""), std::numeric_limits<double>::infinity() })
+    {
+        EXPECT_THROW(popularity.setWeights(std::vector{ 1.0, bad }), std::invalid_argument);
+    }
+    EXPECT_NEAR(popularity.shareOf(1), 0.75, 1e-12); // as it was
+    std::vector<double> weights(65'537);
+    for (std::size_t key = 0; key < weights.size(); ++key)
+    {
+        weights[key] = static_cast<double>(key + 1);
+    }
+    EXPECT_THROW(Popularity(weights.size(), { .weights = weights }), std::invalid_argument);
+    weights[0] = 2.0;
+    EXPECT_EQ(Popularity(weights.size(), { .weights = weights }).bucketCount(), 65'536u);
+}
+
 } // namespace
 } // namespace org::limitless::quotepress

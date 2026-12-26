@@ -200,6 +200,12 @@ class AllMessages
         m_scheduler.rebalance();
     }
 
+    /** Gives the flows these weights from now on, in place of the counts: see Popularity::setWeights(). */
+    void setWeights(const std::span<const double> weights)
+    {
+        m_scheduler.setWeights(weights);
+    }
+
     /** Lets the counts so far weigh less: see Popularity::fade(). */
     void fade(const double factor)
     {

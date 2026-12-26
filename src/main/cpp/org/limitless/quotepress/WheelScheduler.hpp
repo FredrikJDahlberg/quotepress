@@ -1,10 +1,10 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -169,6 +169,16 @@ class WheelScheduler : public Polling<WheelScheduler>
         takeWeights();
     }
 
+    /**
+     * Gives the flows these weights from now on, in place of the counts: see Popularity::setWeights(). What waits
+     * keeps its turn.
+     */
+    void setWeights(const std::span<const double> weights)
+    {
+        m_popularity.setWeights(weights);
+        takeWeights();
+    }
+
     /** Lets the counts so far weigh less: see Popularity::fade(). What waits keeps its turn. */
     void fade(const double factor)
     {
@@ -219,6 +229,7 @@ class WheelScheduler : public Polling<WheelScheduler>
                 m_wheel.extraOf(key).range = m_popularity.rangeOfKey(key);
             }
         }
+        m_ticks.resize(m_popularity.bucketCount());
         for (std::uint32_t bucket = 0; bucket < m_popularity.bucketCount(); ++bucket)
         {
             const auto keys = static_cast<double>(std::max<std::size_t>(m_popularity.keysIn(bucket), 1));
@@ -257,8 +268,8 @@ class WheelScheduler : public Polling<WheelScheduler>
 
     Popularity m_popularity;
     BasicWheel<Slot> m_wheel;
-    std::uint32_t m_rescales = 0;              // of the Popularity, that the ranges are from
-    std::array<double, MAX_BUCKETS> m_ticks{}; // that a message of cost 1 takes a flow of the bucket
+    std::uint32_t m_rescales = 0; // of the Popularity, that the ranges are from
+    std::vector<double> m_ticks;  // that a message of cost 1 takes a flow of the bucket
     double m_tick;
     std::size_t m_waiting = 0;
     std::uint32_t m_period = 1; // of having something waiting

@@ -1,11 +1,11 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
@@ -206,6 +206,16 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
         takeWeights();
     }
 
+    /**
+     * Gives the flows these weights from now on, in place of the counts: see Popularity::setWeights(). What waits
+     * keeps its place.
+     */
+    void setWeights(const std::span<const double> weights)
+    {
+        m_popularity.setWeights(weights);
+        takeWeights();
+    }
+
     /** Lets the counts so far weigh less: see Popularity::fade(). What waits keeps its place. */
     void fade(const double factor)
     {
@@ -308,6 +318,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
                 m_slots[key].range = m_popularity.rangeOfKey(key);
             }
         }
+        m_quantums.resize(m_popularity.bucketCount());
         double least = std::numeric_limits<double>::infinity();
         for (std::uint32_t bucket = 0; bucket < m_popularity.bucketCount(); ++bucket)
         {
@@ -323,7 +334,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
 
     Popularity m_popularity;
     std::vector<Slot> m_slots;
-    std::array<double, MAX_BUCKETS> m_quantums{}; // of a flow of the bucket, in units of the largest cost
+    std::vector<double> m_quantums; // of a flow of the bucket, in units of the largest cost
     double m_rounds;
     std::uint32_t m_rescales = 0; // of the Popularity, that the ranges are from
     double m_largest = 1.0;       // cost so far

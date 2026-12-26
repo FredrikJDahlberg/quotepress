@@ -352,6 +352,45 @@ TYPED_TEST(Polled, FadingEvensOutTheShares)
     EXPECT_NEAR(shareOfTheFirst(), 0.5, 0.02);
 }
 
+// Such as for currencies, of which some matter more, but whose trades nobody sees.
+TYPED_TEST(Polled, SharesTheBytesByTheWeightsGiven)
+{
+    const auto expectShares = [](TypeParam& scheduler, const std::vector<double>& percent) {
+        std::mt19937 random(1);
+        std::vector<double> bytes(percent.size());
+        double sum = 0.0;
+        for (Key key = 0; key < percent.size(); ++key)
+        {
+            scheduler.schedule(key);
+        }
+        scheduler.poll(200'000, [&](const Key key) {
+            const double size = 50 + random() % 200;
+            bytes[key] += size;
+            sum += size;
+            scheduler.count(key); // changes nothing
+            scheduler.schedule(key);
+            return size;
+        });
+        for (Key key = 0; key < percent.size(); ++key)
+        {
+            EXPECT_NEAR(100 * bytes[key] / sum, percent[key], 0.02 * percent[key]) << key;
+        }
+    };
+    const std::vector<double> byDay{ 40, 25, 15, 9.5, 5.5, 3, 1.5, 0.5 };
+    const std::vector<double> byNight{ 10, 40, 5, 5, 25, 5, 5, 5 };
+    TypeParam given(byDay.size(), { .weights = byDay });
+    expectShares(given, byDay);
+    given.setWeights(byNight);
+    EXPECT_EQ(given.waiting(), byDay.size());
+    expectShares(given, byNight);
+
+    TypeParam counted(byDay.size());
+    counted.count(7, 1'000);
+    counted.rebalance();
+    counted.setWeights(byDay);
+    expectShares(counted, byDay);
+}
+
 /** What a callback may do with the key that it is called for, in all schedulers. */
 template<typename AnyScheduler>
 class Callback : public testing::Test

@@ -6,7 +6,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace org::limitless::quotepress {
@@ -20,6 +22,12 @@ inline constexpr std::uint32_t MAX_BUCKETS = 64;
 /** None of these depends on how fast a system is. */
 struct Settings
 {
+    /**
+     * What each flow is to get of what is sent while all have something to send, such as in percent: one number above 0
+     * for each flow, in proportion to each other. For when it is known which flows matter, as with currencies, and
+     * there is nothing to count. Then nothing is counted, and no other setting is used. Without any, the counts decide.
+     */
+    std::vector<double> weights = {};
     std::uint32_t buckets = 10; // unless limits are given
     /**
      * The count from which a flow is in bucket 1, 2 and so on, such as 10 and 100 for three buckets. They are rounded
@@ -109,17 +117,83 @@ class Popularity
         {
             throw std::invalid_argument("a setting is out of range");
         }
+        if (!settings.weights.empty())
+        {
+            if (!settings.limits.empty())
+            {
+                throw std::invalid_argument("limits are for counts, and there are none with weights");
+            }
+            setWeights(settings.weights);
+            return;
+        }
+        m_buckets.resize(m_settings.buckets);
+        m_bucketOfRange.resize(RANGES);
         m_ranges[0].keys = keyCount;
         rebalance();
     }
 
     /**
-     * Also how to start from past counts: add them, scaled to the weight they are to have, and rebalance.
+     * Gives the flows these weights from now on: see Settings::weights. Also if they were counted until now.
+     *
+     * @throws std::invalid_argument unless there is one for each flow, from 1e-12 to 1e12, with at most 65,536
+     * different ones. Then nothing has changed.
+     */
+    void setWeights(const std::span<const double> weights)
+    {
+        if (weights.size() != m_counts.size() ||
+            !std::ranges::all_of(weights, [](const double weight) { return weight >= 1e-12 && weight <= 1e12; }))
+        {
+            throw std::invalid_argument("there must be a weight above 0 for each flow");
+        }
+        std::vector<double> different(weights.begin(), weights.end());
+        std::ranges::sort(different);
+        different.erase(std::unique(different.begin(), different.end()), different.end());
+        if (different.size() > MAX_WEIGHTS)
+        {
+            throw std::invalid_argument("there are too many different weights");
+        }
+        // Flows with the same weight are a bucket, which is a range of its own.
+        std::vector<std::uint16_t> rangeOfWeight(weights.size());
+        std::vector<std::uint16_t> bucketOfRange(different.size());
+        std::vector<Bucket> buckets(different.size());
+        double sum = 0.0;
+        for (std::size_t key = 0; key < weights.size(); ++key)
+        {
+            const auto place = std::ranges::lower_bound(different, weights[key]) - different.begin();
+            rangeOfWeight[key] = static_cast<std::uint16_t>(place);
+            ++buckets[static_cast<std::size_t>(place)].keys;
+            sum += weights[key];
+        }
+        for (std::size_t index = 0; index < buckets.size(); ++index)
+        {
+            bucketOfRange[index] = static_cast<std::uint16_t>(index);
+            buckets[index].share = static_cast<double>(buckets[index].keys) * different[index] / sum;
+        }
+        m_rangeOfWeight = std::move(rangeOfWeight);
+        m_bucketOfRange = std::move(bucketOfRange);
+        m_buckets = std::move(buckets);
+        m_total = m_totalThen = 0.0;
+        ++m_rescales;
+    }
+
+    /** Whether the flows have weights that were given, rather than by their counts. */
+    [[nodiscard]] bool hasWeights() const noexcept
+    {
+        return !m_rangeOfWeight.empty();
+    }
+
+    /**
+     * Also how to start from past counts: add them, scaled to the weight they are to have, and rebalance. Does nothing
+     * if there are weights.
      *
      * @param amount not negative
      */
     void count(const Key key, const double amount = 1.0)
     {
+        if (hasWeights())
+        {
+            return;
+        }
         double& value = m_counts[key];
         const double added = amount * m_unit;
         auto& from = m_ranges[rangeOf(value)];
@@ -139,9 +213,13 @@ class Popularity
         return m_total > m_totalThen && m_total - m_totalThen >= m_settings.growth * m_totalThen;
     }
 
-    /** Sets the limits, unless they were given, and the shares. */
+    /** Sets the limits, unless they were given, and the shares. Does nothing if there are weights. */
     void rebalance()
     {
+        if (hasWeights())
+        {
+            return;
+        }
         // Rather than halve all counts, let the counts to come weigh twice as much.
         while (m_total > m_settings.historyPerKey * static_cast<double>(m_counts.size()) * m_unit)
         {
@@ -194,7 +272,7 @@ class Popularity
 
     [[nodiscard]] std::uint32_t bucketCount() const noexcept
     {
-        return m_settings.buckets;
+        return static_cast<std::uint32_t>(m_buckets.size());
     }
 
     /**
@@ -203,7 +281,7 @@ class Popularity
      */
     [[nodiscard]] std::uint16_t rangeOfKey(const Key key) const
     {
-        return static_cast<std::uint16_t>(rangeOf(m_counts[key]));
+        return hasWeights() ? m_rangeOfWeight[key] : static_cast<std::uint16_t>(rangeOf(m_counts[key]));
     }
 
     /** As of the last rebalance. */
@@ -212,24 +290,25 @@ class Popularity
         return m_bucketOfRange[range];
     }
 
-    /** How many times a rebalance has changed the ranges of all flows, which is rare. */
+    /** How many times the ranges of all flows have changed: by new weights, or by a rebalance, which is rare. */
     [[nodiscard]] std::uint32_t rescales() const noexcept
     {
         return m_rescales;
     }
 
-    /** By the count that the flow has now. */
+    /** By the count that the flow has now, or by its weight: those with the same are a bucket, from the lowest on. */
     [[nodiscard]] std::uint32_t bucketOf(const Key key) const
     {
-        return m_bucketOfRange[rangeOf(m_counts[key])];
+        return m_bucketOfRange[rangeOfKey(key)];
     }
 
     /** The limits as of the last rebalance, for Settings::limits. Buckets with the same limit are empty but the last.
+     * None if there are weights.
      */
     [[nodiscard]] std::vector<double> limits() const
     {
         std::vector<double> limits;
-        for (std::uint32_t bucket = 1; bucket < bucketCount(); ++bucket)
+        for (std::uint32_t bucket = 1; !hasWeights() && bucket < bucketCount(); ++bucket)
         {
             limits.push_back(startOf(m_firstRange[bucket]) / m_unit);
         }
@@ -251,10 +330,11 @@ class Popularity
         return m_buckets[bucket].share;
     }
 
-    /** What every flow gets at least: its part of the reserve. */
+    /** What every flow gets at least: its part of the reserve, or what the lowest weight gives. */
     [[nodiscard]] double leastShare() const
     {
-        return m_settings.reserve / static_cast<double>(m_counts.size());
+        return hasWeights() ? m_buckets[0].share / static_cast<double>(m_buckets[0].keys)
+                            : m_settings.reserve / static_cast<double>(m_counts.size());
     }
 
   private:
@@ -264,6 +344,7 @@ class Popularity
     static constexpr std::size_t RANGES = 1 + 128 * 8;
     static constexpr int RANGE_SHIFT = 52 - 3;
     static constexpr std::uint64_t LOWEST_BITS = static_cast<std::uint64_t>(1023 + LOWEST_POWER) << 3;
+    static constexpr std::size_t MAX_WEIGHTS = 65'536;
     static constexpr double MAX_UNIT = 0x1.0p64;
 
     struct Bucket
@@ -347,7 +428,7 @@ class Popularity
 
     void sumBuckets()
     {
-        m_buckets.fill({});
+        std::ranges::fill(m_buckets, Bucket{});
         std::uint32_t bucket = 0;
         for (std::size_t range = 0; range < RANGES; ++range)
         {
@@ -355,7 +436,7 @@ class Popularity
             {
                 ++bucket;
             }
-            m_bucketOfRange[range] = static_cast<std::uint8_t>(bucket);
+            m_bucketOfRange[range] = static_cast<std::uint16_t>(bucket);
             m_buckets[bucket].keys += m_ranges[range].keys;
             m_buckets[bucket].count += m_ranges[range].count;
         }
@@ -387,9 +468,10 @@ class Popularity
     Settings m_settings;
     std::vector<double> m_counts; // in units of 1 / m_unit
     std::array<Range, RANGES> m_ranges{};
-    std::array<std::uint8_t, RANGES> m_bucketOfRange{};
+    std::vector<std::uint16_t> m_rangeOfWeight; // of each flow, if there are weights
+    std::vector<std::uint16_t> m_bucketOfRange;
     std::array<std::size_t, MAX_BUCKETS> m_firstRange{}; // of each bucket but 0
-    std::array<Bucket, MAX_BUCKETS> m_buckets{};
+    std::vector<Bucket> m_buckets;
     double m_unit = 1.0; // what a count of 1 adds now
     std::uint32_t m_rescales = 0;
     double m_total = 0.0;
