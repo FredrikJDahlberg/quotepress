@@ -197,6 +197,27 @@ class Popularity
         return m_settings.buckets;
     }
 
+    /**
+     * For a scheduler to keep with what else it has of the flow, so that a send need not look up the count. It changes
+     * when the flow is counted, and for all flows when rescales() does.
+     */
+    [[nodiscard]] std::uint16_t rangeOfKey(const Key key) const
+    {
+        return static_cast<std::uint16_t>(rangeOf(m_counts[key]));
+    }
+
+    /** As of the last rebalance. */
+    [[nodiscard]] std::uint32_t bucketOfRange(const std::uint16_t range) const noexcept
+    {
+        return m_bucketOfRange[range];
+    }
+
+    /** How many times a rebalance has changed the ranges of all flows, which is rare. */
+    [[nodiscard]] std::uint32_t rescales() const noexcept
+    {
+        return m_rescales;
+    }
+
     /** By the count that the flow has now. */
     [[nodiscard]] std::uint32_t bucketOf(const Key key) const
     {
@@ -293,6 +314,7 @@ class Popularity
             m_total += value;
         }
         m_unit = 1.0;
+        ++m_rescales;
     }
 
     void chooseLimits()
@@ -369,6 +391,7 @@ class Popularity
     std::array<std::size_t, MAX_BUCKETS> m_firstRange{}; // of each bucket but 0
     std::array<Bucket, MAX_BUCKETS> m_buckets{};
     double m_unit = 1.0; // what a count of 1 adds now
+    std::uint32_t m_rescales = 0;
     double m_total = 0.0;
     double m_totalThen = 0.0; // at the last rebalance
 };

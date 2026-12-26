@@ -38,7 +38,6 @@ class WheelScheduler : public Polling<WheelScheduler>
     explicit WheelScheduler(const std::size_t keyCount, const Settings& settings = {}, const double tick = 1.0 / 16) :
       m_popularity(keyCount, settings),
       m_wheel(keyCount),
-      m_slots(keyCount),
       m_tick(tick)
     {
         if (!(tick > 0.0))
@@ -55,7 +54,7 @@ class WheelScheduler : public Polling<WheelScheduler>
      */
     bool schedule(const Key key)
     {
-        auto& slot = m_slots[key];
+        auto& slot = m_wheel.extraOf(key);
         if (slot.isWaiting)
         {
             return onScheduledAgain(key);
@@ -64,9 +63,8 @@ class WheelScheduler : public Polling<WheelScheduler>
         const std::uint64_t now = m_wheel.now();
         const std::uint64_t interval = intervalOf(key, slot.cost);
         // What it owes is no more than an interval at its present weight, which may be higher than when it was sent.
-        const std::uint64_t owed = slot.period == m_period ? std::min(slot.start, now + interval) : 0;
-        slot.start = std::max(owed, now + spread(interval));
-        m_wheel.add(key, slot.start);
+        const std::uint64_t owed = slot.period == m_period ? std::min(m_wheel.turnOf(key), now + interval) : 0;
+        m_wheel.add(key, std::max(owed, now + spread(interval)));
         ++m_waiting;
         return true;
     }
@@ -88,7 +86,7 @@ class WheelScheduler : public Polling<WheelScheduler>
             return true;
         }
         m_wheel.remove(key);
-        m_slots[key].isWaiting = false;
+        m_wheel.extraOf(key).isWaiting = false;
         if (--m_waiting == 0)
         {
             startLevel();
@@ -114,11 +112,11 @@ class WheelScheduler : public Polling<WheelScheduler>
      */
     void pop(const double cost = 1.0)
     {
-        auto& slot = m_slots[m_front];
+        auto& slot = m_wheel.extraOf(m_front);
         m_wheel.remove(m_front);
         slot.isWaiting = false;
         slot.cost = static_cast<float>(cost);
-        slot.start += intervalOf(m_front, cost);
+        m_wheel.setTurn(m_front, m_wheel.turnOf(m_front) + intervalOf(m_front, cost));
         slot.period = m_period;
         if (--m_waiting == 0)
         {
@@ -132,7 +130,7 @@ class WheelScheduler : public Polling<WheelScheduler>
 
     [[nodiscard]] bool isWaiting(const Key key) const
     {
-        return m_slots[key].isWaiting && !isLeaving(key);
+        return m_wheel.extraOf(key).isWaiting && !isLeaving(key);
     }
 
     /** How many flows wait. */
@@ -144,15 +142,16 @@ class WheelScheduler : public Polling<WheelScheduler>
     /** Counts whatever makes a flow popular. If that takes it to a higher bucket, its turn comes sooner. */
     void count(const Key key, const double amount = 1.0)
     {
-        const std::uint32_t before = m_popularity.bucketOf(key);
+        auto& slot = m_wheel.extraOf(key);
+        const std::uint32_t before = m_popularity.bucketOfRange(slot.range);
         m_popularity.count(key, amount);
-        if (m_popularity.bucketOf(key) != before && m_slots[key].isWaiting)
+        slot.range = m_popularity.rangeOfKey(key);
+        if (m_popularity.bucketOfRange(slot.range) != before && slot.isWaiting)
         {
-            const std::uint64_t soonest = m_wheel.now() + intervalOf(key, m_slots[key].cost);
+            const std::uint64_t soonest = m_wheel.now() + intervalOf(key, slot.cost);
             if (soonest < m_wheel.turnOf(key))
             {
                 m_wheel.remove(key);
-                m_slots[key].start = std::min(m_slots[key].start, soonest);
                 m_wheel.add(key, soonest);
             }
         }
@@ -186,17 +185,19 @@ class WheelScheduler : public Polling<WheelScheduler>
     static constexpr std::uint64_t FAR = std::uint64_t{ 1 } << 62;
     static constexpr double LONGEST = 0x1.0p60;
 
+    /** Kept in the Wheel, whose turn of a flow that does not wait is when its next message is within its weight. */
     struct Slot
     {
-        std::uint64_t start = 0;  // from when on the next message is within its weight
-        std::uint32_t period = 0; // that the start is from
+        std::uint32_t period = 0; // that the turn is from
         float cost = 1.0F;        // of the last message
+        std::uint16_t range = 0;  // of its count in the Popularity
         bool isWaiting = false;
     };
 
     [[nodiscard]] std::uint64_t intervalOf(const Key key, const double cost) const
     {
-        return static_cast<std::uint64_t>(std::clamp(cost * m_ticks[m_popularity.bucketOf(key)], 1.0, LONGEST));
+        const std::uint32_t bucket = m_popularity.bucketOfRange(m_wheel.extraOf(key).range);
+        return static_cast<std::uint64_t>(std::clamp(cost * m_ticks[bucket], 1.0, LONGEST));
     }
 
     // A part of the interval, evenly over all parts from one call to the next. If many flows are scheduled at once,
@@ -210,6 +211,14 @@ class WheelScheduler : public Polling<WheelScheduler>
 
     void takeWeights()
     {
+        if (m_rescales != m_popularity.rescales())
+        {
+            m_rescales = m_popularity.rescales();
+            for (Key key = 0; key < m_popularity.keyCount(); ++key)
+            {
+                m_wheel.extraOf(key).range = m_popularity.rangeOfKey(key);
+            }
+        }
         for (std::uint32_t bucket = 0; bucket < m_popularity.bucketCount(); ++bucket)
         {
             const auto keys = static_cast<double>(std::max<std::size_t>(m_popularity.keysIn(bucket), 1));
@@ -229,14 +238,15 @@ class WheelScheduler : public Polling<WheelScheduler>
     {
         const std::uint64_t passed = m_wheel.now();
         std::vector<std::pair<std::uint64_t, Key>> turns;
-        for (Key key = 0; key < m_slots.size(); ++key)
+        for (Key key = 0; key < m_popularity.keyCount(); ++key)
         {
-            m_slots[key].start -= std::min(m_slots[key].start, passed);
-            if (m_slots[key].isWaiting)
+            const std::uint64_t turn = m_wheel.turnOf(key);
+            if (m_wheel.extraOf(key).isWaiting)
             {
-                turns.emplace_back(m_wheel.turnOf(key) - passed, key);
+                turns.emplace_back(turn - passed, key);
                 m_wheel.remove(key);
             }
+            m_wheel.setTurn(key, turn - std::min(turn, passed));
         }
         m_wheel.start(0);
         for (const auto& [turn, key] : turns)
@@ -246,8 +256,8 @@ class WheelScheduler : public Polling<WheelScheduler>
     }
 
     Popularity m_popularity;
-    Wheel m_wheel;
-    std::vector<Slot> m_slots;
+    BasicWheel<Slot> m_wheel;
+    std::uint32_t m_rescales = 0;              // of the Popularity, that the ranges are from
     std::array<double, MAX_BUCKETS> m_ticks{}; // that a message of cost 1 takes a flow of the bucket
     double m_tick;
     std::size_t m_waiting = 0;

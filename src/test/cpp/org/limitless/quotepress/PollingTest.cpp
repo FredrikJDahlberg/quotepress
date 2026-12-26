@@ -297,6 +297,35 @@ TYPED_TEST(Polled, FillRefusesASizeAboveWhatWasLeft)
               0u);
 }
 
+TYPED_TEST(Polled, AKeyLosesItsRankWhenCountsAreRescaled)
+{
+    constexpr Key KEYS = 10;
+    TypeParam scheduler(KEYS);
+    scheduler.count(0, 1'000);
+    for (int i = 0; i < 7; ++i) // until the unit of the counts is so large that all are rescaled
+    {
+        scheduler.fade(0.001);
+    }
+    ASSERT_GT(scheduler.popularity().rescales(), 0u);
+    for (Key key = 1; key < 4; ++key)
+    {
+        scheduler.count(key, 100);
+    }
+    scheduler.rebalance();
+    for (Key key = 0; key < KEYS; ++key)
+    {
+        scheduler.schedule(key);
+    }
+    std::vector<int> sent(KEYS);
+    scheduler.poll(10'000, [&](const Key key) {
+        ++sent[key];
+        scheduler.schedule(key);
+        return 1;
+    });
+    EXPECT_NEAR(sent[0], sent[KEYS - 1], 5); // which was never counted
+    EXPECT_GT(sent[1], 5 * sent[0]);
+}
+
 // Both keep their messages, and the one that was popular before is treated like the other again.
 TYPED_TEST(Polled, FadingEvensOutTheShares)
 {

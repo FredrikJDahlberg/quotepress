@@ -80,18 +80,19 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
         ++m_waiting;
         if (key == m_turn && maySend(slot))
         {
-            insert(key, NONE, m_first);
+            insertLast(key);
+            m_first = key;
             return true;
         }
         if constexpr (RULE == DrrRule::COVERED)
         {
             m_turn = key == m_turn ? NONE : m_turn; // its turn is over, and it keeps what is left
-            insert(key, m_last, NONE);
+            insertLast(key);
             return true;
         }
         // Nothing is saved up while idle. What it owes stays, unless there was nobody to owe it to.
         slot.deficit = slot.period == m_period ? std::min(slot.deficit, 0.0) : 0.0;
-        insert(key, m_last, NONE);
+        insertLast(key);
         return true;
     }
 
@@ -147,9 +148,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
         }
         while (!maySend(m_slots[m_first]))
         {
-            const Key key = m_first;
-            remove(key);
-            insert(key, m_last, NONE);
+            m_first = m_slots[m_first].next; // the list is a ring, so this makes it the last
             startTurn();
         }
         m_front = m_first;
@@ -192,6 +191,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
     void count(const Key key, const double amount = 1.0)
     {
         m_popularity.count(key, amount);
+        m_slots[key].range = m_popularity.rangeOfKey(key);
     }
 
     [[nodiscard]] bool isRebalanceDue() const noexcept
@@ -221,7 +221,7 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
     /** What the flow would be given if its turn started now. */
     [[nodiscard]] double quantumOf(const Key key) const
     {
-        return m_quantums[m_popularity.bucketOf(key)] * m_largest;
+        return m_quantums[m_popularity.bucketOfRange(m_slots[key].range)] * m_largest;
     }
 
   private:
@@ -233,9 +233,10 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
     struct Slot
     {
         double deficit = 0.0; // the deficit counter: what it may still send; below 0 what it owes
-        Key previous = NONE;
+        Key previous = NONE;  // on the active list, a ring: that of the first is the last
         Key next = NONE;
         std::uint32_t period = 0; // that the deficit is from
+        std::uint16_t range = 0;  // of its count in the Popularity
         bool isWaiting = false;
         [[no_unique_address]] std::conditional_t<RULE == DrrRule::COVERED, double, Nothing> nextCost{};
     };
@@ -258,20 +259,32 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
         m_slots[m_first].deficit += quantumOf(m_first);
     }
 
-    void insert(const Key key, const Key previous, const Key next)
+    void insertLast(const Key key)
     {
         auto& slot = m_slots[key];
-        slot.previous = previous;
-        slot.next = next;
-        (previous != NONE ? m_slots[previous].next : m_first) = key;
-        (next != NONE ? m_slots[next].previous : m_last) = key;
+        if (m_first == NONE)
+        {
+            slot.previous = slot.next = m_first = key;
+            return;
+        }
+        const Key last = m_slots[m_first].previous;
+        slot.previous = last;
+        slot.next = m_first;
+        m_slots[last].next = key;
+        m_slots[m_first].previous = key;
     }
 
     void remove(const Key key)
     {
         const auto& slot = m_slots[key];
-        (slot.previous != NONE ? m_slots[slot.previous].next : m_first) = slot.next;
-        (slot.next != NONE ? m_slots[slot.next].previous : m_last) = slot.previous;
+        if (slot.next == key)
+        {
+            m_first = NONE;
+            return;
+        }
+        m_slots[slot.previous].next = slot.next;
+        m_slots[slot.next].previous = slot.previous;
+        m_first = key == m_first ? slot.next : m_first;
     }
 
     void leave(const Key key)
@@ -287,6 +300,14 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
 
     void takeWeights()
     {
+        if (m_rescales != m_popularity.rescales())
+        {
+            m_rescales = m_popularity.rescales();
+            for (Key key = 0; key < m_slots.size(); ++key)
+            {
+                m_slots[key].range = m_popularity.rangeOfKey(key);
+            }
+        }
         double least = std::numeric_limits<double>::infinity();
         for (std::uint32_t bucket = 0; bucket < m_popularity.bucketCount(); ++bucket)
         {
@@ -304,12 +325,12 @@ class BasicDrrScheduler : public Polling<BasicDrrScheduler<RULE>>
     std::vector<Slot> m_slots;
     std::array<double, MAX_BUCKETS> m_quantums{}; // of a flow of the bucket, in units of the largest cost
     double m_rounds;
-    double m_largest = 1.0; // cost so far
+    std::uint32_t m_rescales = 0; // of the Popularity, that the ranges are from
+    double m_largest = 1.0;       // cost so far
     std::size_t m_waiting = 0;
     std::uint32_t m_period = 1; // of having something waiting
     Key m_first = NONE;         // of the active list
-    Key m_last = NONE;
-    Key m_turn = NONE; // whose turn has started
+    Key m_turn = NONE;          // whose turn has started
     Key m_front = 0;
 };
 

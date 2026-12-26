@@ -2,10 +2,13 @@
 
 # quotepress
 
-Decides which flow sends next when there is more to send than there is bandwidth for: deficit round robin (DRR) with
-weights that follow how popular the flows are, and a scheduler that uses virtual time instead of rounds. Popular flows
-get more of the bandwidth, and no flow is starved. A flow is whatever has messages of its own: an instrument, an
-account, a sensor. What makes one popular is up to the application.
+quotepress provides scheduling methods for financial data, where flows need to be prioritized efficiently and fairly.
+When there is more to send than there is bandwidth for, it decides which flow sends next. Popular flows get more of the
+bandwidth, and no flow is starved.
+
+There are two methods: deficit round robin (DRR) with weights that follow how popular the flows are, and a scheduler
+that uses virtual time instead of rounds. A flow is whatever has messages of its own, such as an instrument or an
+account. What makes one popular is up to the application: trades, for example.
 
 A header-only C++20 library without dependencies.
 
@@ -474,29 +477,31 @@ These are synthetic flows, not recorded ones. Try it on your own before relying 
 
 | Flows | Buckets | Send, `WheelScheduler` | Send, `DrrScheduler` | Schedule a flow that waits | Count | Rebalance |
 |---|---|---|---|---|---|---|
-| 1,000 | 2 | 39 ns | 61 ns | 2.1 ns | 8 ns | 4.1 µs |
-| 1,000 | 10 | 38 ns | 17 ns | 2.1 ns | 8 ns | 4.3 µs |
-| 1,000 | 20 | 38 ns | 17 ns | 2.0 ns | 8 ns | 4.3 µs |
-| 10,000 | 2 | 44 ns | 104 ns | 2.1 ns | 5 ns | 4.1 µs |
-| 10,000 | 10 | 42 ns | 25 ns | 2.1 ns | 5 ns | 4.2 µs |
-| 10,000 | 20 | 44 ns | 25 ns | 2.1 ns | 6 ns | 4.5 µs |
-| 100,000 | 2 | 56 ns | 124 ns | 2.1 ns | 6 ns | 4.2 µs |
-| 100,000 | 10 | 65 ns | 29 ns | 2.1 ns | 6 ns | 4.3 µs |
-| 100,000 | 20 | 51 ns | 29 ns | 2.1 ns | 6 ns | 4.4 µs |
-| 1,000,000 | 2 | 190 ns | 132 ns | 4.6 ns | 6 ns | 4.1 µs |
-| 1,000,000 | 10 | 130 ns | 173 ns | 4.2 ns | 20 ns | 4.3 µs |
-| 1,000,000 | 20 | 141 ns | 181 ns | 4.3 ns | 20 ns | 4.4 µs |
+| 1,000 | 2 | 35 ns | 31 ns | 2.2 ns | 8 ns | 4.1 µs |
+| 1,000 | 10 | 35 ns | 11 ns | 2.2 ns | 8 ns | 4.3 µs |
+| 1,000 | 20 | 35 ns | 11 ns | 2.2 ns | 8 ns | 4.4 µs |
+| 10,000 | 2 | 41 ns | 56 ns | 2.2 ns | 7 ns | 4.1 µs |
+| 10,000 | 10 | 39 ns | 19 ns | 2.2 ns | 6 ns | 4.3 µs |
+| 10,000 | 20 | 40 ns | 19 ns | 2.2 ns | 6 ns | 4.4 µs |
+| 100,000 | 2 | 47 ns | 80 ns | 2.3 ns | 6 ns | 4.2 µs |
+| 100,000 | 10 | 48 ns | 23 ns | 2.2 ns | 6 ns | 4.3 µs |
+| 100,000 | 20 | 46 ns | 22 ns | 2.2 ns | 6 ns | 4.4 µs |
+| 1,000,000 | 2 | 154 ns | 379 ns | 5.2 ns | 19 ns | 4.1 µs |
+| 1,000,000 | 10 | 119 ns | 111 ns | 5.2 ns | 20 ns | 4.3 µs |
+| 1,000,000 | 20 | 118 ns | 114 ns | 5.3 ns | 21 ns | 4.4 µs |
 
-A send is a `poll` of one flow that has more to send, without making a message. Its time varies with memory more than
-with buckets. The wheel takes time because it moves flows between its levels. DRR passes over flows that are in debt,
-so its time depends on the weights and on `rounds`; with 1 round it goes past few.
+A send is a `poll` of one flow that has more to send, without making a message. The flows are in random order, and the
+time is taken after three sends per flow. The wheel takes time because it moves flows between its levels, and varies
+with memory more than with buckets. DRR passes over flows that are in debt, so its time depends on the weights and on
+`rounds`: about eight for each send with 2 buckets here, and one or two with 10. With 1 round it goes past few.
 
-The same with a message, of a quarter of the largest size up to all of it, for 10,000 flows:
+The same with a message, of a quarter of the largest size up to all of it, for 10,000 flows. `LatestMessages` has a
+`WheelScheduler` here and `AllMessages` a `DrrScheduler`, their defaults, which is part of the difference:
 
 | Largest | `WheelScheduler`, written once into the output | `LatestMessages`, copied in and out | `AllMessages`, copied in and out |
 |---|---|---|---|
-| 64 bytes | 46 ns | 78 ns | 52 ns |
-| 1,100 bytes | 49 ns | 93 ns | 69 ns |
+| 64 bytes | 41 ns | 76 ns | 52 ns |
+| 1,100 bytes | 46 ns | 105 ns | 75 ns |
 
 ## Build
 

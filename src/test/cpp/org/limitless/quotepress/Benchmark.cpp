@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <numeric>
+#include <random>
 #include <span>
 #include <vector>
 
@@ -18,9 +20,22 @@ namespace {
 
 using namespace org::limitless::quotepress;
 
-template<typename Work>
-double nanosOf(const int times, Work&& work)
+// In no order that the processor could foresee.
+std::vector<Key> shuffled(const std::size_t keys, const std::uint32_t seed)
 {
+    std::vector<Key> order(keys);
+    std::iota(order.begin(), order.end(), Key{ 0 });
+    std::ranges::shuffle(order, std::mt19937(seed));
+    return order;
+}
+
+template<typename Work>
+double nanosOf(const int times, Work&& work, const std::size_t warmUp = 0)
+{
+    for (std::size_t i = 0; i < warmUp; ++i)
+    {
+        work(static_cast<int>(i));
+    }
     std::vector<double> results;
     for (int run = 0; run < 9; ++run)
     {
@@ -49,7 +64,8 @@ void compareMessages(std::int64_t& sum)
         const auto messageAt = [&](const std::uint64_t i) {
             return std::span(input).first(largest / 4 + i * 2'654'435'761u % (largest - largest / 4));
         };
-        const auto keyAt = [&](const std::uint64_t i) { return static_cast<Key>(i * 2'654'435'761u % KEYS); };
+        const std::vector<Key> order = shuffled(KEYS, 1);
+        const auto keyAt = [&](const std::uint64_t i) { return order[i % KEYS]; };
         WheelScheduler scheduler(KEYS);
         LatestMessages messages(KEYS, largest);
         AllMessages all(KEYS, largest, { .messages = KEYS });
@@ -68,23 +84,29 @@ void compareMessages(std::int64_t& sum)
             messages.offer(keyAt(i), messageAt(i));
             sum += all.offer(keyAt(i), messageAt(i)) ? 1 : 0;
         }
-        const double once = nanosOf(500'000, [&](const int i) {
-            scheduler.poll(1, [&](const Key key) {
-                const auto message = messageAt(static_cast<std::uint64_t>(i));
-                std::memcpy(output.data(), message.data(), message.size());
-                sum += static_cast<std::int64_t>(output[0]);
-                scheduler.schedule(key);
-                return 1;
-            });
-        });
+        const double once = nanosOf(
+            500'000,
+            [&](const int i) {
+                scheduler.poll(1, [&](const Key key) {
+                    const auto message = messageAt(static_cast<std::uint64_t>(i));
+                    std::memcpy(output.data(), message.data(), message.size());
+                    sum += static_cast<std::int64_t>(output[0]);
+                    scheduler.schedule(key);
+                    return 1;
+                });
+            },
+            3 * KEYS);
         const auto copied = [&](auto& kept) {
-            return nanosOf(500'000, [&](const int i) {
-                const auto message = kept.front();
-                std::memcpy(output.data(), message->bytes.data(), message->bytes.size());
-                sum += static_cast<std::int64_t>(output[0]);
-                kept.pop();
-                sum += kept.offer(message->key, messageAt(static_cast<std::uint64_t>(i))) ? 1 : 0;
-            });
+            return nanosOf(
+                500'000,
+                [&](const int i) {
+                    const auto message = kept.front();
+                    std::memcpy(output.data(), message->bytes.data(), message->bytes.size());
+                    sum += static_cast<std::int64_t>(output[0]);
+                    kept.pop();
+                    sum += kept.offer(message->key, messageAt(static_cast<std::uint64_t>(i))) ? 1 : 0;
+                },
+                3 * KEYS);
         };
         const double ofLatest = copied(messages);
         const double ofAll = copied(all);
@@ -101,44 +123,52 @@ int main()
     std::int64_t sum = 0;
     for (const std::size_t keys : { 1'000u, 10'000u, 100'000u, 1'000'000u })
     {
+        const std::vector<Key> popular = shuffled(keys, 1); // from the most to the least
+        const std::vector<Key> order = shuffled(keys, 2);
+        const auto keyAt = [&](const std::uint64_t i) { return order[i % keys]; };
+        const std::size_t warmUp = 3 * keys; // long enough that the flows are spread as they stay
         for (const std::uint32_t buckets : { 2u, 10u, 20u })
         {
             WheelScheduler scheduler(keys, { .buckets = buckets });
             for (Key key = 0; key < keys; ++key)
             {
-                scheduler.count(key, 1e6 / (key + 1.0));
+                scheduler.count(popular[key], 1e6 / (key + 1.0));
             }
             scheduler.rebalance();
-            // Spread out, so that the order in memory is no help.
-            const auto keyAt = [&](const std::uint64_t i) { return static_cast<Key>(i * 2'654'435'761u % keys); };
             for (std::uint64_t i = 0; i < keys; ++i)
             {
                 scheduler.schedule(keyAt(i));
             }
-            const double byWheel = nanosOf(500'000, [&](int) {
-                scheduler.poll(1, [&](const Key key) {
-                    sum += key;
-                    scheduler.schedule(key); // it has more to send
-                    return 1;
-                });
-            });
+            const double byWheel = nanosOf(
+                500'000,
+                [&](int) {
+                    scheduler.poll(1, [&](const Key key) {
+                        sum += key;
+                        scheduler.schedule(key); // it has more to send
+                        return 1;
+                    });
+                },
+                warmUp);
             const auto sendBy = [&](auto other) {
                 for (Key key = 0; key < keys; ++key)
                 {
-                    other.count(key, 1e6 / (key + 1.0));
+                    other.count(popular[key], 1e6 / (key + 1.0));
                 }
                 other.rebalance();
                 for (std::uint64_t i = 0; i < keys; ++i)
                 {
                     other.schedule(keyAt(i));
                 }
-                return nanosOf(500'000, [&](int) {
-                    other.poll(1, [&](const Key key) {
-                        sum += key;
-                        other.schedule(key); // it has more to send
-                        return 1;
-                    });
-                });
+                return nanosOf(
+                    500'000,
+                    [&](int) {
+                        other.poll(1, [&](const Key key) {
+                            sum += key;
+                            other.schedule(key); // it has more to send
+                            return 1;
+                        });
+                    },
+                    warmUp);
             };
             const double byDrr = sendBy(DrrScheduler(keys, { .buckets = buckets }));
             const double again = nanosOf(

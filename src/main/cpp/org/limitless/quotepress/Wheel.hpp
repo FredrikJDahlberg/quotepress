@@ -18,13 +18,16 @@ namespace org::limitless::quotepress {
  *
  * Level 0 has a slot for each of 64 turns, level 1 for each 64 times 64 and so on. A flow is moved down a level when
  * its slot is reached, so no operation depends on the number of flows, and a flow is moved at most ten times.
+ *
+ * @tparam Extra what else is kept of a flow, next to its turn in memory
  */
-class Wheel
+template<typename Extra>
+class BasicWheel
 {
   public:
     static constexpr Key NONE = std::numeric_limits<Key>::max();
 
-    explicit Wheel(const std::size_t keyCount) : m_nodes(keyCount)
+    explicit BasicWheel(const std::size_t keyCount) : m_nodes(keyCount)
     {}
 
     [[nodiscard]] bool isEmpty() const noexcept
@@ -38,9 +41,27 @@ class Wheel
         return m_now;
     }
 
+    /** Its last, if the flow is not in it. */
     [[nodiscard]] std::uint64_t turnOf(const Key key) const
     {
         return m_nodes[key].turn;
+    }
+
+    /** Only while the flow is not in it. */
+    void setTurn(const Key key, const std::uint64_t turn)
+    {
+        m_nodes[key].turn = turn;
+    }
+
+    /** Also while the flow is not in it. */
+    [[nodiscard]] Extra& extraOf(const Key key)
+    {
+        return m_nodes[key].extra;
+    }
+
+    [[nodiscard]] const Extra& extraOf(const Key key) const
+    {
+        return m_nodes[key].extra;
     }
 
     /** Only while it is empty. */
@@ -55,7 +76,9 @@ class Wheel
         const Place place = placeOf(turn);
         auto& list = m_lists[place.level][place.slot];
         auto& node = m_nodes[key];
-        node = { turn, list.last, NONE };
+        node.turn = turn;
+        node.previous = list.last;
+        node.next = NONE;
         (list.last != NONE ? m_nodes[list.last].next : list.first) = key;
         list.last = key;
         m_slots[place.level] |= std::uint64_t{ 1 } << place.slot;
@@ -114,6 +137,7 @@ class Wheel
         std::uint64_t turn = 0;
         Key previous = NONE;
         Key next = NONE;
+        [[no_unique_address]] Extra extra{};
     };
 
     struct List
@@ -153,5 +177,10 @@ class Wheel
     std::uint32_t m_levels = 0;                  // a bit for each level that has any
     std::uint64_t m_now = 0;
 };
+
+struct NoExtra
+{};
+
+using Wheel = BasicWheel<NoExtra>;
 
 } // namespace org::limitless::quotepress
