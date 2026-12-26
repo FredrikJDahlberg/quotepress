@@ -3,6 +3,7 @@
 ## Not yet released
 
 - CMake 3.22 is enough, where 3.25 was needed. That is the version of Ubuntu 22.04.
+- `AllMessages` can be made without naming its scheduler with GCC 11 too.
 - An example, `examples/prices.cpp`.
 - The readme is shorter, and the rest of it is in `docs`.
 
