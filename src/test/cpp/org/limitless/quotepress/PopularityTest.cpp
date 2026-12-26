@@ -37,11 +37,30 @@ std::vector<std::uint32_t> bucketsOf(const Popularity& popularity)
 
 using Buckets = std::vector<std::uint32_t>;
 
-TEST(Popularity, EachBucketTakesHalfOfWhatIsLeft)
+TEST(Popularity, EachBucketStartsAtHalfOfTheNext)
 {
-    // 64 in all: 32 is half, then 16 of 32, then 8 of 16, then both with 4.
-    EXPECT_EQ(bucketsOf(counted({ 16, 4, 32, 4, 8, 0 }, { .buckets = 10 })), (Buckets{ 8, 6, 9, 6, 7, 0 }));
-    EXPECT_EQ(bucketsOf(counted({ 16, 4, 32, 4, 8, 0 }, { .buckets = 3 })), (Buckets{ 1, 0, 2, 0, 0, 0 }));
+    // The highest is 32, so the limits are 16, 8 and 4, and the other buckets are empty.
+    EXPECT_EQ(bucketsOf(counted({ 16, 4, 32, 4, 8, 0 }, { .buckets = 10 })), (Buckets{ 9, 7, 9, 7, 8, 0 }));
+    EXPECT_EQ(bucketsOf(counted({ 16, 4, 32, 4, 8, 0 }, { .buckets = 3 })), (Buckets{ 2, 0, 2, 0, 1, 0 }));
+}
+
+TEST(Popularity, LimitsFollowTheHighestCount)
+{
+    const std::vector<double> counts{ 1, 3, 10, 40, 170, 600, 2'500, 2'600 };
+    std::vector<double> more = counts;
+    std::ranges::transform(more, more.begin(), [](const double count) { return 1'024.0 * count; });
+    EXPECT_EQ(bucketsOf(counted(more, {})), bucketsOf(counted(counts, {})));
+    // The limits are 1,280, 640 and so on down to 1.25, as 2,600 is in the range from 2,560.
+    EXPECT_EQ(bucketsOf(counted(counts, { .buckets = 20 })), (Buckets{ 8, 10, 12, 14, 16, 17, 19, 19 }));
+}
+
+TEST(Popularity, TellsLittleCountedKeysFromThoseNeverCounted)
+{
+    // Such as ordinary books among many warrants, while a few keys are counted far more.
+    const auto buckets = bucketsOf(counted({ 200'000, 100, 1, 0 }, {}));
+    EXPECT_GT(buckets[0], buckets[1]);
+    EXPECT_GT(buckets[1], buckets[2]);
+    EXPECT_GT(buckets[2], buckets[3]);
 }
 
 TEST(Popularity, ADominantKeyHasABucketOfItsOwn)
@@ -57,7 +76,7 @@ TEST(Popularity, ADominantKeyHasABucketOfItsOwn)
 TEST(Popularity, KeysNeverCountedAreInTheLowestBucket)
 {
     EXPECT_EQ(bucketsOf(counted({ 0, 0, 0 }, {})), (Buckets{ 0, 0, 0 }));
-    EXPECT_EQ(bucketsOf(counted({ 0, 5, 0, 5 }, {})), (Buckets{ 0, 9, 0, 9 }));
+    EXPECT_EQ(bucketsOf(counted({ 0, 5, 0, 5 }, {})), (Buckets{ 0, 19, 0, 19 }));
     EXPECT_EQ(bucketsOf(counted({ 0, 5, 0, 5 }, { .buckets = 1 })), (Buckets{ 0, 0, 0, 0 }));
 }
 
@@ -141,8 +160,9 @@ TEST(Popularity, KeepsTrackOfItsKeys)
 TEST(Popularity, EqualKeysShareABucket)
 {
     const auto popularity = counted(std::vector(1'000, 3.0), {});
-    EXPECT_EQ(popularity.keysIn(9), 1'000u);
-    EXPECT_NEAR(popularity.shareOf(9), 1.0, 1e-12);
+    const std::uint32_t highest = popularity.bucketCount() - 1;
+    EXPECT_EQ(popularity.keysIn(highest), 1'000u);
+    EXPECT_NEAR(popularity.shareOf(highest), 1.0, 1e-12);
 }
 
 TEST(Popularity, SharesFollowTheExponentAndTheReserve)
@@ -192,11 +212,12 @@ TEST(Popularity, ForgetsThePast)
             }
         }
     };
+    const std::uint32_t highest = popularity.bucketCount() - 1;
     trade(3, 100'000);
-    EXPECT_EQ(popularity.bucketOf(3), 9u);
+    EXPECT_EQ(popularity.bucketOf(3), highest);
     trade(7, 2'000);
-    EXPECT_EQ(popularity.bucketOf(7), 9u);
-    EXPECT_LT(popularity.bucketOf(3), 9u);
+    EXPECT_EQ(popularity.bucketOf(7), highest);
+    EXPECT_LT(popularity.bucketOf(3), highest);
 }
 
 TEST(Popularity, RejectsBadSettings)

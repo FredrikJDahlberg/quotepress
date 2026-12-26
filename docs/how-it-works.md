@@ -80,8 +80,9 @@ algorithm of the paper with such quantums.
 The weights are the same for all schedulers that have any:
 
 - Flows are in buckets by how often they are counted, with limits between them such as 10 and 100.
-  A flow moves up at once when its count passes a limit, also while it is active. The limits can be given, or follow the
-  counts: each bucket, from the top, then has about half of the counts left. A dominant flow gets a bucket of its own.
+  A flow moves up at once when its count passes a limit, also while it is active. The limits can be given. If not,
+  they are half of the highest count, a quarter of it and so on, whatever the counts are. The most popular flows are
+  told apart, and a dominant one gets a bucket of its own.
 - Flows are never sorted. A small table has the number of flows for each range of counts, so choosing new limits takes
   the same time for a thousand flows as for a million.
 - Each bucket has a share of the sends: what its flows would get at a rate proportional to their counts, plus a reserve
@@ -99,7 +100,7 @@ queueing.
   is counted in cost, not in seconds: it moves on as messages are sent, so no clock is needed.
 - After a message, the flow's turn moves on by cost / weight. This does what the deficit counter does in DRR: a flow
   that sent much waits longer for its next turn, and no other flow pays for it.
-- A popular flow's turns are close together, so it need not wait for a round to pass. That makes for lower delays than
+- A popular flow's turns are close together, so it need not wait for a round to pass. That makes for lower latency than
   with DRR in most cases, above all for flows with one message at a time.
 - A flow that becomes active waits for a part of its usual interval, so that popular flows go before it. It saves
   nothing up while idle. What it owes stays, unless no flow was active in between.

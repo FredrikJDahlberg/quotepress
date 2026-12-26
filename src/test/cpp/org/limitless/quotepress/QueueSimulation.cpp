@@ -3,7 +3,7 @@
 
 // Compares the schedulers when every message is kept and sent, so that keys have queues.
 //
-// Messages are of 157 or 1,100 bytes. Time is counted in what an average message takes, and so are the delays, from
+// Messages are of 157 or 1,100 bytes. Time is counted in what an average message takes, and so is latency, from
 // when a message comes until it has been sent.
 //
 // 1. Shares: ten popular keys and some of the others always have messages waiting. How far the bytes of a key are from
@@ -306,7 +306,7 @@ int main(const int argumentCount, const char* const* const arguments)
         }
         if (part == 0 || part == 2)
         {
-            std::printf("\nIsolation, %u others wait\n%-18s %14s %14s %14s\n", others, "", "mean delay", "99 %",
+            std::printf("\nIsolation, %u others wait\n%-18s %14s %14s %14s\n", others, "", "mean latency", "99 %",
                         "longest");
             forEach([&](const char* const name, auto scheduler) {
                 showIsolation(name, seed, others, std::move(scheduler));

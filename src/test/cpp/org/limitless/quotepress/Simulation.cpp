@@ -7,8 +7,8 @@
 //
 // With updates of different sizes, 1 is what one of average size takes.
 //
-// The age is for how long the receivers had lacked a newer update of the key when it traded; 0 if they had the latest.
-// It is shown as percentiles, first for the trades of the popular keys, then for all: most ages are short and a few
+// Latency is for how long the receivers had lacked a newer update of the key when it traded; 0 if they had the latest.
+// It is shown as percentiles, first for the trades of the popular keys, then for all: most are short and a few
 // very long, which a mean hides. "Longest wait" is the longest that any key's update waited. "Merged" is the share of all
 // updates that were never sent by themselves, and "popular" that of the popular keys' updates.
 
@@ -242,7 +242,7 @@ void show(const std::string& first, const std::string& name, const Outcome& outc
 
 void header(const std::string& title, const char* const first)
 {
-    std::printf("\n%s\n%-10s %-24s %26s %26s\n", title.c_str(), "", "", "age, popular keys", "age, all keys");
+    std::printf("\n%s\n%-10s %-24s %26s %26s\n", title.c_str(), "", "", "latency, popular keys", "latency, all keys");
     std::printf("%-10s %-24s %8s %8s %8s %8s %8s %8s %12s %10s %10s\n", first, "", "p50", "p99", "p99.9", "p50", "p99",
                 "p99.9", "longest wait", "merged", "popular");
 }
@@ -253,7 +253,7 @@ void header(const std::string& title, const char* const first)
  */
 void simulateMeasured(Market market, const std::uint64_t seed, const double sends)
 {
-    std::printf("%zu keys, %.1f updates for each trade. Ages and waits are in sends.\n", market.trades.size(),
+    std::printf("%zu keys, %.1f updates for each trade. Latencies and waits are in sends.\n", market.trades.size(),
                 1.0 / market.tradesPerUpdate);
     for (const std::size_t popular : { 10u, 100u })
     {
@@ -268,8 +268,8 @@ void simulateMeasured(Market market, const std::uint64_t seed, const double send
             char text[16];
             std::snprintf(text, sizeof text, "%.1f", load);
             for (const auto& [name, settings] :
-                 { Way{ "plain conflation", { .buckets = 1 } }, Way{ "by count, 10", {} },
-                   Way{ "limits 10, 100", { .limits = { 10, 100 } } }, Way{ "square root, 10", { .exponent = 0.5 } } })
+                 { Way{ "plain conflation", { .buckets = 1 } }, Way{ "by count, 20", {} },
+                   Way{ "limits 10, 100", { .limits = { 10, 100 } } }, Way{ "square root, 20", { .exponent = 0.5 } } })
             {
                 show(text, name,
                      simulate(market,
@@ -301,16 +301,16 @@ int main(const int argumentCount, const char* const* const arguments)
                                        { "All keys trade alike", std::vector(KEYS, 1.0 / KEYS) } };
     const std::vector<Way> ways{ { "plain conflation", { .buckets = 1 } },
                                  { "by count, 2", { .buckets = 2 } },
-                                 { "by count, 10", {} },
-                                 { "by count, 20", { .buckets = 20 } },
+                                 { "by count, 10", { .buckets = 10 } },
+                                 { "by count, 20", {} },
                                  { "limits 10, 100", { .limits = { 10, 100 } } },
                                  { "limits by factor, 10", {} },
                                  { "limits from past day", {} },
-                                 { "square root, 10", { .exponent = 0.5 } },
+                                 { "square root, 20", { .exponent = 0.5 } },
                                  { "root, limits 10, 100", { .limits = { 10, 100 }, .exponent = 0.5 } } };
     // By factor and from the past day are filled in for each market.
 
-    std::printf("%zu keys. Ages and waits are in sends. A lone number after a way is that of its buckets.\n", KEYS);
+    std::printf("%zu keys. Latencies and waits are in sends. A lone number after a way is that of its buckets.\n", KEYS);
     for (const auto& market : markets)
     {
         // Those that 12,000 trades would give, which is what there is midway.

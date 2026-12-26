@@ -32,17 +32,18 @@ struct Settings
      * there is nothing to count. Then nothing is counted, and no other setting is used. Without any, the counts decide.
      */
     std::vector<double> weights = {};
-    std::uint32_t buckets = 10; // unless limits are given
+    /** Unless limits are given. 20 tell flows apart down to 1 / 500,000 of the highest count, and 10 to 1 / 500. */
+    std::uint32_t buckets = 20;
     /**
      * The count from which a flow is in bucket 1, 2 and so on, such as 10 and 100 for three buckets. They are rounded
      * to within about 6 %. risingLimits() makes some, and Popularity::limits() gives those of a past day. Without any,
-     * the limits follow the counts.
+     * the limits follow the highest count: half of it, a quarter and so on.
      */
     std::vector<double> limits = {};
     double reserve = 0.1; // the share of all sends that goes to the flows alike; above 0, at most 1
     /**
      * 1 shares by count, so that popular flows wait the least. 0 treats all alike. 0.5, the square root, takes some
-     * from the popular for the others: then data is the freshest on average, but more of the popular flows' waits.
+     * from the popular for the others: then latency is the lowest on average, but more of the popular flows' waits.
      */
     double exponent = 1.0;
     double growth = 0.1;        // a rebalance is due when the counts have grown by this share
@@ -88,9 +89,10 @@ struct Settings
  * sends. A flow is in the bucket whose limits its count is between, so it moves up at once when it passes one. Bucket 0
  * has the least counted flows.
  *
- * Limits that are not given are chosen so that each bucket, from the top, has about half of the counts left; bucket 0
- * has the rest. Flows are never sorted: a table has the number of flows and their counts for each range of counts,
- * eight for every doubling, so the time a rebalance takes does not depend on the number of flows.
+ * Limits that are not given are half of the highest count, a quarter and so on, to within about 12 %; bucket 0 has the
+ * rest. So the most counted flows are told apart, however many counts there are. Flows are never sorted: a table has
+ * the number of flows and their counts for each range of counts, eight for every doubling, so the time a rebalance
+ * takes does not depend on the number of flows.
  *
  * A bucket's share is what its flows would get if each had a rate proportional to count^exponent, plus the reserve.
  */
@@ -366,7 +368,8 @@ class Popularity
     // Range 0 is for flows never counted. The others start at 2^LOWEST_POWER, eight for every doubling: the exponent
     // and the first three bits of the fraction of a double. Counts beyond either end are in the range at that end.
     static constexpr int LOWEST_POWER = -8;
-    static constexpr std::size_t RANGES = 1 + 128 * 8;
+    static constexpr std::size_t RANGES_PER_DOUBLING = 8;
+    static constexpr std::size_t RANGES = 1 + 128 * RANGES_PER_DOUBLING;
     static constexpr int RANGE_SHIFT = 52 - 3;
     static constexpr std::uint64_t LOWEST_BITS = static_cast<std::uint64_t>(1023 + LOWEST_POWER) << 3;
     static constexpr std::size_t MAX_WEIGHTS = 65'536;
@@ -424,31 +427,25 @@ class Popularity
         ++m_rescales;
     }
 
+    /** From the highest count down: half of it, a quarter and so on. */
     void chooseLimits()
     {
-        std::uint32_t bucket = bucketCount() - 1;
-        double left = m_total;
-        double taken = 0.0;
-        std::size_t lowest = 1;
-        for (std::size_t range = RANGES - 1; range > 0 && bucket > 0; --range)
+        std::size_t highest = RANGES - 1;
+        while (highest > 1 && m_ranges[highest].keys == 0)
         {
-            if (m_ranges[range].keys == 0)
-            {
-                continue;
-            }
-            lowest = range;
-            taken += m_ranges[range].count;
-            if (taken >= 0.5 * left)
-            {
-                m_firstRange[bucket--] = range;
-                left -= taken;
-                taken = 0.0;
-            }
+            --highest;
         }
-        // The counted flows ran out first: the other buckets are empty, and bucket 0 has the flows never counted.
-        for (; bucket > 0; --bucket)
+        std::size_t lowest = 1;
+        while (lowest < highest && m_ranges[lowest].keys == 0)
         {
-            m_firstRange[bucket] = lowest;
+            ++lowest;
+        }
+        std::size_t range = highest;
+        for (std::uint32_t bucket = bucketCount() - 1; bucket > 0; --bucket)
+        {
+            // Below the lowest count, the other buckets are empty, and bucket 0 has the flows never counted.
+            range = range > lowest + RANGES_PER_DOUBLING ? range - RANGES_PER_DOUBLING : lowest;
+            m_firstRange[bucket] = range;
         }
     }
 

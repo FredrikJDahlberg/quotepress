@@ -57,7 +57,7 @@ history by what a flow stands for, not by a name that may change.
 Settings{ .limits = { 10, 100 } }                             // three buckets
 Settings{ .limits = risingLimits(10, 10, factorFor(10, 10, 100'000)) } // ten: from 10, for a highest count of 100,000
 Settings{ .limits = yesterday.popularity().limits() }         // where they ended up another day
-Settings{ .buckets = 10 }                                     // ten that follow the counts
+Settings{ .buckets = 20 }                                     // from half of the highest count down
 ```
 
 Counts that average more than `historyPerKey` are halved, also with limits that are given.
@@ -71,16 +71,16 @@ scheduler.fade(0.5); // what was counted so far weighs half as much from now on
 
 The time from one halving to the next should be long enough for a popular flow to be counted ten times or more. **If it
 is much shorter, fading does harm**: see the [simulation of
-warrants](simulations.md#warrants-many-changes-and-few-trades). Do not let counts fade while nothing can be counted,
-such as at night.
+warrants](simulations.md#warrants-many-changes-and-few-trades). There, fading seldom is no clear gain either. Do not let
+counts fade while nothing can be counted, such as at night.
 
 | Setting | Default | |
 |---|---|---|
 | `weights` | none | One for each flow, [in place of counts](../README.md#weights-that-are-given). The other settings are then not used |
 | `limits` | none | The counts from which buckets 1, 2 and so on start; rounded to within about 6 % |
-| `buckets` | 10 | 1 to 64, if no limits are given |
+| `buckets` | 20 | 1 to 64, if no limits are given. Each starts at half of the count of the next. 20 tell flows apart down to 1 / 500,000 of the highest count, 10 only to 1 / 500 |
 | `reserve` | 0.1 | A waiting flow is sent within about flows / reserve sends if costs are equal; with `WheelScheduler`, up to 1.5 times that while the counts change |
-| `exponent` | 1 | 1 shares by count, 0 treats all flows alike. 0.5 gives the freshest data on average, but merges more of the popular flows' |
+| `exponent` | 1 | 1 shares by count, 0 treats all flows alike. 0.5 gives the lowest latency on average, but merges more of the popular flows' |
 | `growth` | 0.1 | A rebalance is due when counts have grown by this share |
 | `rebalancesItself` | `true` | Whether `poll` and `fill` rebalance when it is due |
 | `historyPerKey` | 100 | Counts are halved when they average more than this |

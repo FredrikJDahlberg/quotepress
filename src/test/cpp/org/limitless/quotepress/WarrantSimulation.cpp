@@ -12,9 +12,9 @@
 // kept and sent, or only the latest price of each warrant.
 //
 // "Hold-back" is conflation with a fixed time, see HoldBack.hpp: the number after it is the period, in sends. If that
-// is too short for the load, what was let through queues up, and the ages grow for as long as the simulation runs.
+// is too short for the load, what was let through queues up, and the latencies grow for as long as the simulation runs.
 //
-// The age of a warrant is for how long receivers have lacked a price of it that is waiting: 0 if none is. It is looked
+// The latency of a warrant is for how long receivers have lacked a price of it that is waiting: 0 if none is. It is looked
 // at at regular times, for the 20 that trade now, for the 20 that did before, and for some of the others.
 
 #include <algorithm>
@@ -229,7 +229,7 @@ int main(const int argumentCount, const char* const* const arguments)
         }
         std::printf("\n%s, load %.1f\n%-22s %17s   %17s   %17s\n",
                     isEveryChangeKept ? "Every change is kept" : "Only the latest price is kept", load,
-                    "age: mean, 99 %", "traded now", "traded before", "others");
+                    "latency: mean, 99 %", "traded now", "traded before", "others");
         simulate("round robin", seed, load, isEveryChangeKept, 0.0, FirstCome(WARRANTS));
         if (!isEveryChangeKept)
         {
