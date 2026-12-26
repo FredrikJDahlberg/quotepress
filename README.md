@@ -73,13 +73,13 @@ With CMake:
 include(FetchContent)
 FetchContent_Declare(quotepress
         GIT_REPOSITORY https://github.com/FredrikJDahlberg/quotepress.git
-        GIT_TAG        v0.1.0)
+        GIT_TAG        v0.2.0)
 FetchContent_MakeAvailable(quotepress)
 
 target_link_libraries(your_program PRIVATE quotepress::quotepress)
 ```
 
-Or install it with `cmake --install`, see [Build](#build), and use `find_package(quotepress 0.1 REQUIRED)`. Or add
+Or install it with `cmake --install`, see [Build](#build), and use `find_package(quotepress 0.2 REQUIRED)`. Or add
 `src/main/cpp` to the include path.
 
 It needs a compiler with C++20, and CMake 3.22 or later if CMake is used. It is tested with GCC and Clang on Linux, and
@@ -96,8 +96,8 @@ with Apple Clang on macOS, but not with MSVC.
 
 ## Using it
 
-A complete program that uses a scheduler alone, with symbols for flows, is in
-[examples/prices.cpp](examples/prices.cpp).
+Two complete programs: [examples/prices.cpp](examples/prices.cpp) uses a scheduler alone, with symbols for flows, and
+[examples/classes.cpp](examples/classes.cpp) has shares and warrants in two classes.
 
 ### A scheduler alone
 

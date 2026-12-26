@@ -40,5 +40,5 @@ The same with a message, of a quarter of the largest size up to all of it, for 1
 
 | Largest | `WheelScheduler`, written once into the output | `LatestMessages`, copied in and out | `AllMessages`, copied in and out |
 |---|---|---|---|
-| 64 bytes | 40 ns | 74 ns | 48 ns |
-| 1,100 bytes | 44 ns | 90 ns | 66 ns |
+| 64 bytes | 41 ns | 77 ns | 49 ns |
+| 1,100 bytes | 45 ns | 96 ns | 68 ns |

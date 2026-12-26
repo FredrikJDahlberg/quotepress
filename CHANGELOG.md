@@ -1,6 +1,6 @@
 # Changelog
 
-## Not yet released
+## 0.2.0 (2026-12-27)
 
 - `Scheduler` is new: any number of classes of flows, each with a share of the bandwidth, whose flows are weighted or
   take turns. `AllMessages` and `LatestMessages` can have it inside.
@@ -16,7 +16,7 @@
 - The simulations show latencies as p50, p99 and p99.9 instead of means. Those of warrants and of two classes take a
   range of seeds, such as `1-8`.
 - The simulation of warrants has far fewer trades: 100 a day for the most popular, and none for half of them.
-- An example, `examples/prices.cpp`.
+- Two examples, `examples/prices.cpp` and `examples/classes.cpp`.
 - The readme is shorter, and the rest of it is in `docs`.
 
 ## 0.1.0 (2026-12-26)
