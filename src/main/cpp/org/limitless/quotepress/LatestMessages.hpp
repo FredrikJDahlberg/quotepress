@@ -197,6 +197,8 @@ class LatestMessages
     }
 
   private:
+    static constexpr Key NONE = std::numeric_limits<Key>::max(); // no flow has it
+
     LatestMessages(AnyScheduler&& scheduler, const std::size_t keyCount, const std::size_t largest) :
       m_scheduler(std::move(scheduler)),
       m_sizes(keyCount),
@@ -234,7 +236,7 @@ class LatestMessages
         const bool isWaiting = m_scheduler.isWaiting(key);
         if (key == m_sending)
         {
-            m_sending.reset(); // whether the one before is left out depends on whether it can be sent
+            m_sending = NONE; // whether the one before is left out depends on whether it can be sent
         }
         else if (isWaiting)
         {
@@ -270,11 +272,11 @@ class LatestMessages
 
         ~Sending()
         {
-            if (!isSent && !messages.m_sending)
+            if (!isSent && messages.m_sending == NONE)
             {
                 messages.addReplaced(key); // there is a newer one
             }
-            messages.m_sending.reset();
+            messages.m_sending = NONE;
         }
 
         Sending(const Sending&) = delete;
@@ -285,7 +287,7 @@ class LatestMessages
     std::vector<std::uint16_t> m_sizes;
     std::vector<std::uint64_t> m_replacedOf;
     std::uint64_t m_replaced = 0;
-    std::optional<Key> m_sending; // by poll(), until there is a newer one of the same flow
+    Key m_sending = NONE; // by poll(), until there is a newer one of the same flow
     std::size_t m_largest;
     std::size_t m_stride;
     std::unique_ptr<std::byte[]> m_bytes;
