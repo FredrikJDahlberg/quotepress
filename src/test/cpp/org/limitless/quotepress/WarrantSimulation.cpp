@@ -8,6 +8,9 @@
 // Time is counted in messages sent, all of the same size. The load is price changes per send. Either every change is
 // kept and sent, or only the latest price of each warrant.
 //
+// "Hold-back" is conflation with a fixed time, see HoldBack.hpp: the number after it is the period, in sends. If that
+// is too short for the load, what was let through queues up, and the ages grow for as long as the simulation runs.
+//
 // The age of a warrant is for how long receivers have lacked a price of it that is waiting: 0 if none is. It is looked
 // at at regular times, for the 20 that trade now, for the 20 that did before, and for some of the others.
 
@@ -18,9 +21,11 @@
 #include <deque>
 #include <numeric>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "org/limitless/quotepress/DrrScheduler.hpp"
+#include "org/limitless/quotepress/HoldBack.hpp"
 #include "org/limitless/quotepress/Market.hpp"
 #include "org/limitless/quotepress/WheelScheduler.hpp"
 
@@ -54,10 +59,13 @@ struct Ages
     }
 };
 
+/** The number is that of sends between fades, or the period of HoldBack. */
 template<typename AnyScheduler>
 void simulate(const char* const name, const std::uint64_t seed, const double load, const bool isEveryChangeKept,
-              const double fadeEvery, AnyScheduler scheduler)
+              const double number, AnyScheduler scheduler)
 {
+    constexpr bool IS_HOLD_BACK = std::is_same_v<AnyScheduler, HoldBack>;
+    const double fadeEvery = IS_HOLD_BACK ? 0.0 : number;
     Random random(seed);
     std::vector<double> moves(UNDERLYINGS);
     for (Key underlying = 0; underlying < UNDERLYINGS; ++underlying)
@@ -93,7 +101,12 @@ void simulate(const char* const name, const std::uint64_t seed, const double loa
     {
         while (true)
         {
-            const double event = std::min({ nextMove, nextTrade, nextFade, nextLook });
+            double nextEnd = NEVER;
+            if constexpr (IS_HOLD_BACK)
+            {
+                nextEnd = scheduler.nextEnd();
+            }
+            const double event = std::min({ nextMove, nextTrade, nextFade, nextLook, nextEnd });
             if (event > now)
             {
                 if (scheduler.waiting() != 0)
@@ -103,29 +116,53 @@ void simulate(const char* const name, const std::uint64_t seed, const double loa
                 now = event;
             }
             const auto interest = std::min<std::size_t>(static_cast<std::size_t>(event / INTEREST), INTERESTS - 1);
-            if (event == nextMove)
+            if (event == nextEnd)
+            {
+                if constexpr (IS_HOLD_BACK)
+                {
+                    scheduler.endPeriod();
+                }
+            }
+            else if (event == nextMove)
             {
                 const Key first = underlyings.draw(random) * PER_UNDERLYING;
                 for (Key warrant = first; warrant < first + PER_UNDERLYING; ++warrant)
                 {
-                    if (isEveryChangeKept || waiting[warrant].empty())
+                    if constexpr (IS_HOLD_BACK)
                     {
-                        waiting[warrant].push_back(event);
+                        if (scheduler.update(warrant, event))
+                        {
+                            waiting[warrant].push_back(event);
+                        }
                     }
-                    scheduler.schedule(warrant);
+                    else
+                    {
+                        if (isEveryChangeKept || waiting[warrant].empty())
+                        {
+                            waiting[warrant].push_back(event);
+                        }
+                        scheduler.schedule(warrant);
+                    }
                 }
                 nextMove = event + random.interval(load / PER_UNDERLYING);
             }
             else if (event == nextTrade)
             {
                 const auto one = static_cast<std::size_t>(random.uniform() * static_cast<double>(TRADED));
-                scheduler.count(random.uniform() < 0.85 ? traded[interest][one]
-                                                        : underlyings.draw(random) * PER_UNDERLYING + anyWarrant());
+                const Key warrant = random.uniform() < 0.85 ? traded[interest][one]
+                                                            : underlyings.draw(random) * PER_UNDERLYING + anyWarrant();
+                if constexpr (!IS_HOLD_BACK)
+                {
+                    scheduler.count(warrant);
+                }
                 nextTrade = event + random.interval(TRADE_RATE);
             }
             else if (event == nextFade)
             {
-                scheduler.fade(0.5);
+                if constexpr (!IS_HOLD_BACK)
+                {
+                    scheduler.fade(0.5);
+                }
                 nextFade += fadeEvery;
             }
             else
@@ -145,20 +182,26 @@ void simulate(const char* const name, const std::uint64_t seed, const double loa
                 nextLook += LOOK_EVERY;
             }
         }
-        if (scheduler.isRebalanceDue())
+        if constexpr (!IS_HOLD_BACK)
         {
-            scheduler.rebalance();
+            if (scheduler.isRebalanceDue())
+            {
+                scheduler.rebalance();
+            }
         }
         const Key warrant = *scheduler.front();
         waiting[warrant].pop_front();
         scheduler.pop();
-        if (!waiting[warrant].empty())
+        if constexpr (!IS_HOLD_BACK)
         {
-            scheduler.schedule(warrant);
+            if (!waiting[warrant].empty())
+            {
+                scheduler.schedule(warrant);
+            }
         }
         now += 1.0;
     }
-    std::printf("%-12s %-9.0f %8.0f %8.0f   %8.0f %8.0f   %8.0f %8.0f\n", name, fadeEvery, ofTraded.mean(),
+    std::printf("%-12s %-9.0f %8.0f %8.0f   %8.0f %8.0f   %8.0f %8.0f\n", name, number, ofTraded.mean(),
                 ofTraded.most(), ofFormer.mean(), ofFormer.most(), ofOthers.mean(), ofOthers.most());
 }
 
@@ -185,6 +228,14 @@ int main(const int argumentCount, const char* const* const arguments)
                     isEveryChangeKept ? "Every change is kept" : "Only the latest price is kept", load,
                     "age: mean, 99 %", "traded now", "traded before", "others");
         simulate("round robin", seed, load, isEveryChangeKept, 0.0, FirstCome(WARRANTS));
+        if (!isEveryChangeKept)
+        {
+            // About the best for loads of 0.9, 2 and 4.
+            for (const double period : { 800.0, 9'000.0, 17'000.0 })
+            {
+                simulate("hold-back", seed, load, isEveryChangeKept, period, HoldBack(WARRANTS, period));
+            }
+        }
         for (const double fadeEvery : { 0.0, 400'000.0, 100'000.0, 25'000.0 })
         {
             simulate("wheel", seed, load, isEveryChangeKept, fadeEvery, WheelScheduler(WARRANTS));

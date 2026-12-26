@@ -5,8 +5,9 @@
 // With updates of different sizes, 1 is what one of average size takes.
 //
 // "Age at a trade" is for how long the receivers had lacked a newer update of the key when it traded; 0 if they had the
-// latest. "Longest wait" is the longest that any key's update waited. "Merged" is
-// the share of all updates that were never sent by themselves, and "popular" that of the dominant keys' updates.
+// latest. "High prio" is the mean of that for the dominant keys only. "Longest wait" is the longest that any key's
+// update waited. "Merged" is the share of all updates that were never sent by themselves, and "popular" that of the
+// dominant keys' updates.
 
 #include <algorithm>
 #include <cmath>
@@ -48,6 +49,7 @@ struct Update // the latest of a key
 struct Outcome
 {
     double meanAge = 0.0;
+    double meanAgePopular = 0.0; // at the trades of the dominant keys
     double age99 = 0.0;
     double longestWait = 0.0;
     double merged = 0.0;        // share of the updates
@@ -92,6 +94,7 @@ Outcome simulate(const Market& market, const Scenario& scenario, AnyScheduler sc
     double onItsWaySince = NEVER;
 
     std::vector<double> ages;
+    std::vector<double> agesPopular;
     Outcome outcome;
     std::uint64_t offered = 0;
     std::uint64_t replaced = 0;
@@ -145,6 +148,10 @@ Outcome simulate(const Market& market, const Scenario& scenario, AnyScheduler sc
                         since = std::min(since, onItsWaySince);
                     }
                     ages.push_back(since == NEVER ? 0.0 : event - since);
+                    if (key < market.popular)
+                    {
+                        agesPopular.push_back(ages.back());
+                    }
                 }
                 nextTrade = event + random.interval(TRADE_RATE);
             }
@@ -180,7 +187,8 @@ Outcome simulate(const Market& market, const Scenario& scenario, AnyScheduler sc
     }
 
     std::ranges::sort(ages);
-    outcome.meanAge = std::accumulate(ages.begin(), ages.end(), 0.0) / static_cast<double>(ages.size());
+    outcome.meanAge = meanOf(ages);
+    outcome.meanAgePopular = meanOf(agesPopular); // NaN if none
     outcome.age99 = ages[ages.size() * 99 / 100];
     outcome.merged = static_cast<double>(replaced) / static_cast<double>(offered);
     outcome.mergedPopular = static_cast<double>(replacedPopular) / static_cast<double>(offeredPopular); // NaN if none
@@ -203,14 +211,15 @@ struct Way
 
 void show(const std::string& first, const std::string& name, const Outcome& outcome)
 {
-    std::printf("%-10s %-24s %10.1f %10.0f %12.0f %8.1f %% %8.1f %%\n", first.c_str(), name.c_str(), outcome.meanAge,
-                outcome.age99, outcome.longestWait, 100.0 * outcome.merged, 100.0 * outcome.mergedPopular);
+    std::printf("%-10s %-24s %10.1f %10.1f %10.0f %12.0f %8.1f %% %8.1f %%\n", first.c_str(), name.c_str(),
+                outcome.meanAge, outcome.meanAgePopular, outcome.age99, outcome.longestWait, 100.0 * outcome.merged,
+                100.0 * outcome.mergedPopular);
 }
 
 void header(const std::string& title, const char* const first)
 {
-    std::printf("\n%s\n%-10s %-24s %10s %10s %12s %10s %10s\n", title.c_str(), first, "", "mean age", "99 % age",
-                "longest wait", "merged", "popular");
+    std::printf("\n%s\n%-10s %-24s %10s %10s %10s %12s %10s %10s\n", title.c_str(), first, "", "mean age", "high prio",
+                "99 % age", "longest wait", "merged", "popular");
 }
 
 } // namespace

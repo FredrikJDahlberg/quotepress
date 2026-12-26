@@ -86,6 +86,12 @@ inline Market concentrated(std::string name, const std::size_t top, const double
     return { std::move(name), std::move(trades), top };
 }
 
+/** The mean, or NaN of nothing. */
+inline double meanOf(const std::vector<double>& values)
+{
+    return std::accumulate(values.begin(), values.end(), 0.0) / static_cast<double>(values.size());
+}
+
 /** What the schedulers are compared with: the keys take turns in the order they came, and counting changes nothing. */
 class FirstCome : public RoundRobin
 {

@@ -37,6 +37,7 @@ if(QUOTEPRESS_BUILD_TESTS)
     add_executable(quotepress_tests
             ${TEST_PATH}/AllMessagesTest.cpp
             ${TEST_PATH}/DrrSchedulerTest.cpp
+            ${TEST_PATH}/HoldBackTest.cpp
             ${TEST_PATH}/LatestMessagesTest.cpp
             ${TEST_PATH}/OutputLimitTest.cpp
             ${TEST_PATH}/PollingTest.cpp
@@ -44,6 +45,7 @@ if(QUOTEPRESS_BUILD_TESTS)
             ${TEST_PATH}/RateLimitTest.cpp
             ${TEST_PATH}/TwoClassSchedulerTest.cpp
             ${TEST_PATH}/WheelSchedulerTest.cpp)
+    target_include_directories(quotepress_tests PRIVATE src/test/cpp)
     target_link_libraries(quotepress_tests PRIVATE quotepress GTest::gtest_main)
     gtest_discover_tests(quotepress_tests)
 

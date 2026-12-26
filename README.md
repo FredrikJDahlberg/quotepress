@@ -4,7 +4,8 @@
 
 quotepress provides scheduling methods for financial data, where flows need to be prioritized efficiently and fairly.
 When there is more to send than there is bandwidth for, it decides which flow sends next. Popular flows get more of the
-bandwidth, and no flow is starved.
+bandwidth, and no flow is starved. Nothing is conflated unless the application chooses it: it can send every message, or
+only the latest of each flow.
 
 There are two methods: deficit round robin (DRR), and a scheduler that uses virtual time instead of rounds. A flow is
 whatever has messages of its own, such as an instrument or an account. Its weight follows how popular it is, by
@@ -255,6 +256,11 @@ What happens to messages while their flow waits is for the application to choose
 **Nothing is conflated unless you choose it.** Do not use `LatestMessages` for messages that carry only changes, unless
 you merge them with `write()`: without one of them, the receiver's data would be wrong.
 
+**Conflation lowers the resolution of the data.** Updates that wait are merged into one, so receivers get fewer of them:
+the latest value is right, but the steps on the way to it are lost for good. The more is conflated, the coarser the
+picture of how a price moved. When there is more to send than the output can take, this cannot be avoided, but the
+scheduler decides which flows it affects the most.
+
 With a scheduler alone, a callback may `schedule`, `unschedule` and `count` any flows.
 
 - A flow gets one turn for however many times it was scheduled while it waited. If it has more to send, `schedule` it in
@@ -389,40 +395,58 @@ counted, such as at night.
 
 The simulations are of market data: the flows are instruments, and trades make them popular.
 
+**With the same bandwidth, the traded instruments get up to 60 times more of their updates through, and fresher ones.**
+Here they are the ten of 2,000 that have 85 % of the trades. How many of their updates were sent, instead of merged into
+newer ones / their mean age at a trade, in sends, for seed 1:
+
+| | Load 1.2 | Load 2 | Load 4 | Bursts |
+|---|---|---|---|---|
+| Plain conflation | 60 % / 2.8 | 4.2 % / 127 | 0.5 % / 545 | 76 % / 198 |
+| **By count, limits 10 and 100** | 83 % / 0.5 | 56 % / 2.4 | 32 % / 5.0 | 96 % / 0.2 |
+| Square root, limits 10 and 100 | 66 % / 1.9 | 19 % / 20 | 6.2 % / 43 | 83 % / 7.0 |
+
+The schedulers conflate nothing: here the application has chosen to keep only the latest update of each flow, as with
+`LatestMessages`. More updates sent is data of a higher resolution. The load is updates per send, so at a load of 4
+three of four updates cannot be sent. The rest of this section has the details, and what the other flows pay.
+
 `quotepress_simulation [seed]` compares ways of weighting, with `WheelScheduler`, over 2,000 flows, with made-up updates
 and trades. Half of the updates follow the trades and half are spread evenly. Time is counted in sends, and the load is
 updates per send. Each cell has, for seed 1:
 
-1. how many of the dominant flows' updates were merged into newer ones,
+1. how many of the dominant flows' updates were merged into newer ones: **lower is better**, as those are never seen by
+   receivers, and at 99 % they get one update of a hundred,
 2. the mean age: for how long receivers had lacked a newer update of a flow at the moment it traded,
-3. the longest that any flow waited.
+3. **the mean age of the dominant flows only**, the traded instruments,
+4. the longest that any flow waited.
 
 One flow has 90 % of the trades:
 
 | | Load 1.2 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
-| Plain conflation | 49 % / 1.3 / 17 | 99 % / 74 / 250 | 100 % / 518 / 1,137 | 29 % / 193 / 2,000 |
-| **By count, limits 10 and 100** | 26 % / 2.0 / 858 | 49 % / 41 / 3,433 | 72 % / 104 / 4,936 | 8 % / 8.3 / 2,590 |
-| By count, 10 buckets | 25 % / 1.7 / 1,092 | 44 % / 42 / 4,640 | 66 % / 104 / 7,972 | 7 % / 5.4 / 2,694 |
-| By count, limits from a past day | 29 % / 1.2 / 1,112 | 61 % / 27 / 4,509 | 78 % / 82 / 8,037 | 14 % / 5.4 / 2,688 |
-| Square root, limits 10 and 100 | 36 % / 0.8 / 164 | 90 % / 8.8 / 789 | 98 % / 43 / 1,803 | 24 % / 7.9 / 2,083 |
-| Square root, 10 buckets | 35 % / 0.8 / 236 | 88 % / 7.7 / 997 | 97 % / 37 / 2,048 | 23 % / 6.6 / 2,162 |
+| Plain conflation | 49 % / 1.3 / 1.5 / 17 | 99 % / 74 / 80 / 250 | 100 % / 518 / 533 / 1,137 | 29 % / 193 / 206 / 2,000 |
+| **By count, limits 10 and 100** | 26 % / 2.0 / 0.5 / 858 | 49 % / 41 / 1.1 / 3,433 | 72 % / 104 / 1.6 / 4,936 | 8 % / 8.3 / 0.2 / 2,590 |
+| By count, 10 buckets | 25 % / 1.7 / 0.5 / 1,092 | 44 % / 42 / 0.9 / 4,640 | 66 % / 104 / 1.3 / 7,972 | 7 % / 5.4 / 0.2 / 2,694 |
+| By count, limits from a past day | 29 % / 1.2 / 0.6 / 1,112 | 61 % / 27 / 2.3 / 4,509 | 78 % / 82 / 4.3 / 8,037 | 14 % / 5.4 / 0.8 / 2,688 |
+| Square root, limits 10 and 100 | 36 % / 0.8 / 0.8 / 164 | 90 % / 8.8 / 6.0 / 789 | 98 % / 43 / 16 / 1,803 | 24 % / 7.9 / 3.5 / 2,083 |
+| Square root, 10 buckets | 35 % / 0.8 / 0.8 / 236 | 88 % / 7.7 / 5.0 / 997 | 97 % / 37 / 12 / 2,048 | 23 % / 6.6 / 2.5 / 2,162 |
 
 Ten flows have 85 %:
 
 | | Load 1.2 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
-| Plain conflation | 40 % / 2.4 / 41 | 96 % / 115 / 348 | 100 % / 525 / 1,166 | 24 % / 180 / 2,000 |
-| **By count, limits 10 and 100** | 17 % / 7.4 / 1,457 | 44 % / 68 / 3,840 | 68 % / 167 / 5,798 | 4 % / 10 / 2,616 |
-| By count, 10 buckets | 14 % / 7.1 / 2,025 | 39 % / 69 / 5,861 | 66 % / 160 / 8,838 | 3 % / 7.8 / 2,748 |
-| By count, limits from a past day | 13 % / 6.8 / 2,029 | 38 % / 75 / 5,795 | 65 % / 167 / 8,869 | 3 % / 8.5 / 2,762 |
-| Square root, limits 10 and 100 | 34 % / 2.0 / 365 | 81 % / 30 / 1,284 | 94 % / 87 / 2,056 | 17 % / 15 / 2,199 |
-| Square root, 10 buckets | 33 % / 2.0 / 485 | 80 % / 25 / 1,545 | 94 % / 74 / 2,483 | 16 % / 11 / 2,293 |
+| Plain conflation | 40 % / 2.4 / 2.8 / 41 | 96 % / 115 / 127 / 348 | 100 % / 525 / 545 / 1,166 | 24 % / 180 / 198 / 2,000 |
+| **By count, limits 10 and 100** | 17 % / 7.4 / 0.5 / 1,457 | 44 % / 68 / 2.4 / 3,840 | 68 % / 167 / 5.0 / 5,798 | 4 % / 10 / 0.2 / 2,616 |
+| By count, 10 buckets | 14 % / 7.1 / 0.5 / 2,025 | 39 % / 69 / 2.5 / 5,861 | 66 % / 160 / 5.8 / 8,838 | 3 % / 7.8 / 0.1 / 2,748 |
+| By count, limits from a past day | 13 % / 6.8 / 0.4 / 2,029 | 38 % / 75 / 2.3 / 5,795 | 65 % / 167 / 5.3 / 8,869 | 3 % / 8.5 / 0.1 / 2,762 |
+| Square root, limits 10 and 100 | 34 % / 2.0 / 1.9 / 365 | 81 % / 30 / 20 / 1,284 | 94 % / 87 / 43 / 2,056 | 17 % / 15 / 7.0 / 2,199 |
+| Square root, 10 buckets | 33 % / 2.0 / 1.8 / 485 | 80 % / 25 / 18 / 1,545 | 94 % / 74 / 39 / 2,483 | 16 % / 11 / 5.1 / 2,293 |
 
 Bursts are of an update for every flow, each 10,000 sends, at a load of 0.5 otherwise.
 
 - **By count, the default, merges the least of what popular flows send.** At twice what can be sent, 39 to 49 % with
   ten buckets or limits of 10 and 100, and 80 % or more with the square root or plain conflation.
+- **The overall mean hides what they gain.** At a load of 4, data of the ten dominant flows is 5.0 sends old by count,
+  39 to 43 with the square root, and 545 with plain conflation.
 - **The others pay for it when overloaded.** They wait for thousands of sends, and their trades make the mean age higher
   than with the square root, though at loads of 2 and 4 lower than with plain conflation.
 - Set `exponent` to 0.5 if the average freshness of all data matters more than the popular flows.
@@ -434,14 +458,15 @@ Bursts are of an update for every flow, each 10,000 sends, at a load of 0.5 othe
   at the wrong flow is worse than none (96 %).
 
 Updates of different sizes, every other flow's seven times as large as those of the rest, at four times what can be
-sent. How many of the dominant flows' updates were merged / mean age, in sends of an average update:
+sent. How many of the dominant flows' updates were merged / mean age / that of the dominant flows, in sends of an
+average update:
 
 | | One flow, large updates | One flow, small updates | Ten flows, first large | Ten flows, first small |
 |---|---|---|---|---|
-| Plain conflation | 100 % / 272 | 100 % / 1,004 | 99 % / 461 | 100 % / 595 |
-| Charged by update | 69 % / 120 | 72 % / 68 | 66 % / 150 | 67 % / 157 |
-| Charged by the square root of the size | 70 % / 93 | 62 % / 62 | 60 % / 119 | 58 % / 120 |
-| Charged by size | 71 % / 87 | 54 % / 79 | 55 % / 133 | 51 % / 134 |
+| Plain conflation | 100 % / 272 / 284 | 100 % / 1,004 / 1,026 | 99 % / 461 / 481 | 100 % / 595 / 619 |
+| Charged by update | 69 % / 120 / 1.8 | 72 % / 68 / 1.4 | 66 % / 150 / 6.5 | 67 % / 157 / 6.5 |
+| Charged by the square root of the size | 70 % / 93 / 1.8 | 62 % / 62 / 1.0 | 60 % / 119 / 5.1 | 58 % / 120 / 5.2 |
+| Charged by size | 71 % / 87 / 1.9 | 54 % / 79 / 0.8 | 55 % / 133 / 5.5 | 51 % / 134 / 5.9 |
 
 Charging by size merges fewer of the dominant flows' updates, unless the only dominant flow has the large ones. The
 longest waits are then about twice as long. Charge by size where the shares of bandwidth themselves matter.
@@ -449,26 +474,27 @@ longest waits are then about twice as long. Charge by size where the shares of b
 ### Order books: DRR or a wheel
 
 `quotepress_book_simulation [seed]` has books of ten levels, whose messages grow while they wait. Ages are in what an
-average update takes if sent by itself. By count with limits 10 and 100, mean age / longest wait, seed 1:
+average update takes if sent by itself. By count with limits 10 and 100, mean age / that of the dominant books /
+longest wait, seed 1:
 
 | | Load 1 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
 | **One flow has 90 % of trades** | | | | |
-| Plain conflation | 0.9 / 15 | 78 / 243 | 1,102 / 2,353 | 193 / 2,008 |
-| `DrrScheduler`, charged by update | 0.8 / 80 | 25 / 784 | 158 / 3,401 | 192 / 2,008 |
-| `DrrScheduler`, by size | 0.9 / 62 | 36 / 1,164 | 212 / 5,189 | 190 / 2,134 |
-| `WheelScheduler`, by update | 0.4 / 88 | 97 / 6,019 | 284 / 11,315 | 6.8 / 2,625 |
-| `WheelScheduler`, by size | 0.4 / 84 | 125 / 11,039 | 337 / 15,414 | 7.2 / 2,938 |
-| Square root, `WheelScheduler`, by update | 0.4 / 65 | 20 / 1,245 | 109 / 3,507 | 8.1 / 2,183 |
+| Plain conflation | 0.9 / 1.0 / 15 | 78 / 84 / 243 | 1,102 / 1,123 / 2,353 | 193 / 207 / 2,008 |
+| `DrrScheduler`, charged by update | 0.8 / 0.9 / 80 | 25 / 20 / 784 | 158 / 90 / 3,401 | 192 / 207 / 2,008 |
+| `DrrScheduler`, by size | 0.9 / 0.9 / 62 | 36 / 36 / 1,164 | 212 / 140 / 5,189 | 190 / 204 / 2,134 |
+| `WheelScheduler`, by update | 0.4 / 0.4 / 88 | 97 / 2.3 / 6,019 | 284 / 4.9 / 11,315 | 6.8 / 0.2 / 2,625 |
+| `WheelScheduler`, by size | 0.4 / 0.4 / 84 | 125 / 2.3 / 11,039 | 337 / 4.5 / 15,414 | 7.2 / 0.2 / 2,938 |
+| Square root, `WheelScheduler`, by update | 0.4 / 0.5 / 65 | 20 / 13 / 1,245 | 109 / 34 / 3,507 | 8.1 / 4.0 / 2,183 |
 | **Ten flows have 85 %** | | | | |
-| Plain conflation | 0.6 / 24 | 184 / 492 | 1,159 / 2,488 | 180 / 2,008 |
-| `DrrScheduler`, charged by update | 0.6 / 179 | 61 / 1,479 | 235 / 3,966 | 178 / 2,008 |
-| `DrrScheduler`, by size | 0.6 / 86 | 81 / 2,495 | 285 / 5,717 | 176 / 2,201 |
-| `WheelScheduler`, by update | 0.1 / 153 | 165 / 6,744 | 460 / 13,390 | 10 / 2,611 |
-| `WheelScheduler`, by size | 0.1 / 221 | 222 / 12,437 | 587 / 18,269 | 11 / 3,035 |
-| Square root, `WheelScheduler`, by update | 0.2 / 115 | 68 / 2,092 | 230 / 4,557 | 16 / 2,307 |
+| Plain conflation | 0.6 / 0.7 / 24 | 184 / 201 / 492 | 1,159 / 1,190 / 2,488 | 180 / 200 / 2,008 |
+| `DrrScheduler`, charged by update | 0.6 / 0.7 / 179 | 61 / 39 / 1,479 | 235 / 118 / 3,966 | 178 / 198 / 2,008 |
+| `DrrScheduler`, by size | 0.6 / 0.7 / 86 | 81 / 72 / 2,495 | 285 / 171 / 5,717 | 176 / 196 / 2,201 |
+| `WheelScheduler`, by update | 0.1 / 0.1 / 153 | 165 / 5.8 / 6,744 | 460 / 17 / 13,390 | 10 / 0.2 / 2,611 |
+| `WheelScheduler`, by size | 0.1 / 0.1 / 221 | 222 / 6.5 / 12,437 | 587 / 16 / 18,269 | 11 / 0.2 / 3,035 |
+| Square root, `WheelScheduler`, by update | 0.2 / 0.2 / 115 | 68 / 40 / 2,092 | 230 / 102 / 4,557 | 16 / 7.7 / 2,307 |
 
-- The mean has the trades of all books, so it does not show what the dominant ones gain.
+- The mean has the trades of all books, so it hides what the dominant ones gain.
 - **In bursts, `DrrScheduler` is no better than plain conflation.** A book has one message at a time, and one without
   debt sends that at its first turn, whatever its weight. The wheel lets the popular books go first.
 - When overloaded, books in general are fresher with `DrrScheduler` and wait less than with the wheel, which gives the
@@ -537,6 +563,26 @@ Mean age, in sends, of the warrants that trade now: for how long a newer price h
 - `WheelScheduler` keeps the traded warrants the freshest, also when every change is kept.
 - Halving every 17 trades of a warrant that trades helps with every scheduler and load. Every 4 is no clear gain, and
   every one is worse than never.
+
+A common alternative is to conflate with a fixed hold-back time, alike for all. Time is divided into periods. The first
+change of a warrant in a period is sent at once. Those that follow are held back, and sent as one message at its end.
+What was let through is not merged any more. Mean age of the warrants that trade now / of the others, with the period
+that is about the best for each load, and counts halved every 400,000 sends:
+
+| | Load 0.9 | Load 2 | Load 4 |
+|---|---|---|---|
+| Fixed hold-back, period of 800, 9,000 and 17,000 sends | 56 / 57 | 2,719 / 2,686 | 7,658 / 7,590 |
+| Round robin | 13 / 13 | 513 / 511 | 1,829 / 1,818 |
+| `WheelScheduler` | **1.6** / 16 | **79** / 641 | **329** / 2,194 |
+| `DrrScheduler` | 10 / 23 | 163 / 522 | 573 / 1,823 |
+
+- **A fixed hold-back makes the traded warrants wait as long as those that nobody trades.** The wheel makes the others
+  wait up to 25 % longer than round robin does, for traded warrants that are 6 to 8 times as fresh.
+- **The period has to suit the load.** With 9,000 sends at a load of 4, more is let through than can be sent, and the
+  ages grow for as long as that lasts. With 17,000 at a load of 2, they are twice what they need to be. The schedulers
+  have no period: with only the latest price kept, a change is merged only if it waits because the output is busy.
+- A hold-back limits what each flow sends without knowing what the output can take, which can be done where the two are
+  far apart. The schedulers have to be where the output is.
 
 ### Ordinary books and quoted ones: two classes
 

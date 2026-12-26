@@ -37,6 +37,7 @@ struct Book
 struct Outcome
 {
     double meanAge = 0.0;
+    double meanAgePopular = 0.0; // at the trades of the dominant books
     double age99 = 0.0;
     double longestWait = 0.0;
     double bytesPerLevel = 0.0;
@@ -61,6 +62,7 @@ Outcome simulate(const Market& market, const double load, const double burstEver
     Key onItsWay = 0;
     double onItsWaySince = NEVER;
     std::vector<double> ages;
+    std::vector<double> agesPopular;
     Outcome outcome;
     double sent = 0.0;
     double levels = 0.0;
@@ -100,6 +102,10 @@ Outcome simulate(const Market& market, const double load, const double burstEver
                 {
                     const double since = std::min(books[key].since, key == onItsWay ? onItsWaySince : NEVER);
                     ages.push_back(since == NEVER ? 0.0 : event - since);
+                    if (key < market.popular)
+                    {
+                        agesPopular.push_back(ages.back());
+                    }
                 }
                 nextTrade = event + random.interval(TRADE_RATE);
             }
@@ -137,7 +143,8 @@ Outcome simulate(const Market& market, const double load, const double burstEver
         now += size;
     }
     std::ranges::sort(ages);
-    outcome.meanAge = std::accumulate(ages.begin(), ages.end(), 0.0) / static_cast<double>(ages.size());
+    outcome.meanAge = meanOf(ages);
+    outcome.meanAgePopular = meanOf(agesPopular); // NaN if none
     outcome.age99 = ages[ages.size() * 99 / 100];
     outcome.bytesPerLevel = 80.0 * sent / levels;
     return outcome;
@@ -156,8 +163,8 @@ int main(const int argumentCount, const char* const* const arguments)
     const Settings byRoot{ .limits = { 10, 100 }, .exponent = 0.5 };
     for (const auto& market : markets)
     {
-        std::printf("\n%s\n%-8s %-26s %9s %9s %13s %7s\n", market.name.c_str(), "load", "", "mean age", "99 % age",
-                    "longest wait", "bytes");
+        std::printf("\n%s\n%-8s %-26s %9s %9s %9s %13s %7s\n", market.name.c_str(), "load", "", "mean age", "high prio",
+                    "99 % age", "longest wait", "bytes");
         for (const double load : { 1.0, 2.0, 4.0, 0.5 })
         {
             const double burstEvery = load < 1.0 ? 10'000.0 : 0.0;
@@ -165,8 +172,9 @@ int main(const int argumentCount, const char* const* const arguments)
                 const auto outcome = simulate(market, load, burstEvery, seed, isChargedBySize, std::move(scheduler));
                 char text[16];
                 std::snprintf(text, sizeof text, "%.1f", load);
-                std::printf("%-8s %-26s %9.1f %9.0f %13.0f %7.1f\n", load < 1.0 ? "bursts" : text, name,
-                            outcome.meanAge, outcome.age99, outcome.longestWait, outcome.bytesPerLevel);
+                std::printf("%-8s %-26s %9.1f %9.1f %9.0f %13.0f %7.1f\n", load < 1.0 ? "bursts" : text, name,
+                            outcome.meanAge, outcome.meanAgePopular, outcome.age99, outcome.longestWait,
+                            outcome.bytesPerLevel);
             };
             show("plain conflation", false, FirstCome(KEYS));
             show("DRR, by update", false, DrrScheduler(KEYS, limits));
