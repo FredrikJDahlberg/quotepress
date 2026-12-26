@@ -108,32 +108,30 @@ moment, which this leaves out.
 ## Order books: DRR or a wheel
 
 `quotepress_book_simulation [seed]` has books of ten levels, whose messages grow while they wait. Latencies are in what
-an average update takes if sent by itself. By count with limits 10 and 100, mean latency / that of the dominant books /
-longest wait, seed 1:
+an average update takes if sent by itself. By count with limits 10 and 100, the p50 / p99 of the latency of the dominant
+books / the p99 of all books / the longest wait, for seed 1:
 
 | | Load 1 | Load 2 | Load 4 | Bursts |
 |---|---|---|---|---|
 | **One flow has 90 % of trades** | | | | |
-| Plain conflation | 0.9 / 1.0 / 15 | 78 / 84 / 243 | 1,102 / 1,123 / 2,353 | 193 / 207 / 2,008 |
-| `DrrScheduler`, charged by update | 0.8 / 0.9 / 80 | 25 / 20 / 784 | 158 / 90 / 3,401 | 192 / 207 / 2,008 |
-| `DrrScheduler`, by size | 0.8 / 0.9 / 74 | 36 / 36 / 1,164 | 215 / 141 / 5,313 | 190 / 204 / 2,139 |
-| `WheelScheduler`, by update | 0.4 / 0.4 / 88 | 97 / 2.3 / 6,019 | 284 / 4.9 / 11,315 | 6.8 / 0.2 / 2,625 |
-| `WheelScheduler`, by size | 0.4 / 0.4 / 84 | 125 / 2.3 / 11,039 | 337 / 4.5 / 15,414 | 7.2 / 0.2 / 2,938 |
-| Square root, `WheelScheduler`, by update | 0.4 / 0.5 / 65 | 20 / 13 / 1,245 | 109 / 34 / 3,507 | 8.1 / 4.0 / 2,183 |
+| Plain conflation | 0.5 / 6.2 / 6.1 / 15 | 81 / 198 / 197 / 243 | 1,120 / 2,228 / 2,228 / 2,353 | 0.0 / 1,877 / 1,867 / 2,008 |
+| `DrrScheduler`, charged by update | 0.3 / 6.5 / 6.4 / 80 | 19 / 59 / 347 / 784 | 83 / 266 / 2,432 / 3,401 | 0.0 / 1,877 / 1,866 / 2,008 |
+| `DrrScheduler`, by size | 0.3 / 6.5 / 6.4 / 74 | 35 / 85 / 110 / 1,164 | 140 / 314 / 2,654 / 5,313 | 0.0 / 1,877 / 1,866 / 2,139 |
+| `WheelScheduler`, by update | 0.0 / 2.2 / 2.2 / 88 | 1.9 / 7.8 / 3,362 / 6,019 | 4.3 / 14 / 7,907 / 11,315 | 0.0 / 2.1 / 3.0 / 2,625 |
+| `WheelScheduler`, by size | 0.0 / 2.2 / 2.2 / 84 | 1.9 / 8.0 / 4,356 / 11,039 | 3.9 / 13 / 9,405 / 15,414 | 0.0 / 2.4 / 4.6 / 2,938 |
+| Square root, `WheelScheduler`, by update | 0.0 / 2.5 / 2.4 / 65 | 12 / 32 / 317 / 1,245 | 33 / 75 / 2,298 / 3,507 | 0.0 / 37 / 42 / 2,183 |
 | **Ten flows have 85 %** | | | | |
-| Plain conflation | 0.6 / 0.7 / 24 | 184 / 201 / 492 | 1,159 / 1,190 / 2,488 | 180 / 200 / 2,008 |
-| `DrrScheduler`, charged by update | 0.6 / 0.7 / 179 | 61 / 39 / 1,479 | 235 / 118 / 3,966 | 178 / 198 / 2,008 |
-| `DrrScheduler`, by size | 0.6 / 0.7 / 105 | 80 / 71 / 2,496 | 283 / 171 / 5,697 | 176 / 196 / 2,203 |
-| `WheelScheduler`, by update | 0.1 / 0.1 / 153 | 165 / 5.8 / 6,744 | 460 / 17 / 13,390 | 10 / 0.2 / 2,611 |
-| `WheelScheduler`, by size | 0.1 / 0.1 / 221 | 222 / 6.5 / 12,437 | 587 / 16 / 18,269 | 11 / 0.2 / 3,035 |
-| Square root, `WheelScheduler`, by update | 0.2 / 0.2 / 115 | 68 / 40 / 2,092 | 230 / 102 / 4,557 | 16 / 7.7 / 2,307 |
+| Plain conflation | 0.0 / 8.5 / 8.2 / 24 | 201 / 430 / 428 / 492 | 1,194 / 2,358 / 2,358 / 2,488 | 0.0 / 1,848 / 1,828 / 2,008 |
+| `DrrScheduler`, charged by update | 0.0 / 8.6 / 8.3 / 179 | 37 / 105 / 984 / 1,479 | 114 / 291 / 3,164 / 3,966 | 0.0 / 1,848 / 1,826 / 2,008 |
+| `DrrScheduler`, by size | 0.0 / 8.7 / 8.3 / 105 | 70 / 162 / 685 / 2,496 | 171 / 361 / 3,291 / 5,697 | 0.0 / 1,848 / 1,826 / 2,203 |
+| `WheelScheduler`, by update | 0.0 / 2.1 / 2.0 / 153 | 3.5 / 25 / 4,336 / 6,744 | 15 / 55 / 9,517 / 13,390 | 0.0 / 5.3 / 280 / 2,611 |
+| `WheelScheduler`, by size | 0.0 / 2.1 / 1.9 / 221 | 3.0 / 34 / 5,972 / 12,437 | 13 / 55 / 12,333 / 18,269 | 0.0 / 5.7 / 276 / 3,035 |
+| Square root, `WheelScheduler`, by update | 0.0 / 3.2 / 3.1 / 115 | 39 / 100 / 1,062 / 2,092 | 101 / 232 / 3,103 / 4,557 | 0.0 / 96 / 265 / 2,307 |
 
-- The mean has the trades of all books, so it hides what the dominant ones gain.
 - **In bursts, `DrrScheduler` is no better than plain conflation.** A book has one message at a time, and one without
   debt sends that at its first turn, whatever its weight. The wheel lets the popular books go first.
-- When overloaded, books in general have a lower latency with `DrrScheduler` and wait less than with the wheel, which
-  gives the popular ones more. At a load of 2 with one dominant book, the wheel makes it higher than plain conflation
-  does.
+- When overloaded, the dominant books gain the most with the wheel, and the others pay the most for it. The p99 of all
+  books is lower with `DrrScheduler`, but mostly higher than with plain conflation too.
 - The wheel's strength is precision: a test finds each flow within 1 % of its share of the bytes, whatever the sizes.
 - Limits that follow the counts, charged by size, can make for very long waits: up to 28,126.
 
@@ -142,36 +140,39 @@ longest wait, seed 1:
 `quotepress_queue_simulation [seed]` has messages of 157 and 1,100 bytes, of which none is merged. Ten of 2,000 flows
 are popular, each with 200 counts against 1. Times are in average messages, for seed 1.
 
-How far the flow that is furthest from it is from its fair share of the bytes, while all shown keep waiting, and the
-mean latency of the popular flows' messages when they send 80 % of their share and the others always have more:
+How far the flow that is furthest from it is from its fair share of the bytes, while all shown keep waiting, and the p50
+/ p99 of the latency of the popular flows' messages when they send 80 % of their share and the others always have more:
 
 | Others that wait | 1 | 100 | 1,990 |
 |---|---|---|---|
-| Round robin | 0.27 × / 9 | 0.25 × / 301 | 0.25 × / 5,625 |
-| `WheelScheduler` | 1.00 × / 5 | 1.00 × / 15 | 1.00 × / 265 |
-| `DrrScheduler`, 1 round | 1.00 × / 11 | 1.00 × / 305 | 1.00 × / 2,264 |
-| `DrrScheduler`, 16 rounds | 1.00 × / 6 | 1.00 × / 28 | 1.00 × / 288 |
-| `DrrScheduler`, 64 rounds | 1.00 × / 5 | 1.00 × / 17 | 1.00 × / 276 |
-| `ExactDrrScheduler`, 1 round | 1.00 × / 11 | 1.00 × / 305 | 1.00 × / 2,258 |
-| `ExactDrrScheduler`, 16 rounds | 1.00 × / 5 | 1.00 × / 29 | 1.00 × / 300 |
+| Round robin | 0.27 × / 7.1 / 34 | 0.25 × / 229 / 1,095 | 0.25 × / 4,285 / 20,276 |
+| `WheelScheduler` | 1.00 × / 3.1 / 27 | 1.00 × / 9.9 / 58 | 1.00 × / 254 / 770 |
+| `DrrScheduler`, 1 round | 1.00 × / 9.1 / 38 | 1.00 × / 304 / 646 | 1.00 × / 2,265 / 4,489 |
+| `DrrScheduler`, 16 rounds | 1.00 × / 4.3 / 24 | 1.00 × / 26 / 75 | 1.00 × / 271 / 831 |
+| `DrrScheduler`, 64 rounds | 1.00 × / 4.2 / 23 | 1.00 × / 14 / 56 | 1.00 × / 266 / 796 |
+| `ExactDrrScheduler`, 1 round | 1.00 × / 9.0 / 37 | 1.00 × / 303 / 641 | 1.00 × / 2,252 / 4,483 |
+| `ExactDrrScheduler`, 16 rounds | 1.00 × / 3.8 / 22 | 1.00 × / 27 / 76 | 1.00 × / 287 / 827 |
 
-A market in which trades set the weights, and other flows become popular every 50,000. Mean latency of the popular
-flows' messages / of the others':
+A market in which trades set the weights, and other flows become popular every 50,000. The p50 / p99 of the latency of
+the popular flows' messages, and the p99 of the others':
 
 | | Load 0.7 | Load 0.95 | Load 0.7 and bursts |
 |---|---|---|---|
-| Round robin | 2.9 / 2.7 | 27 / 8 | 1,076 / 558 |
-| `WheelScheduler` | 1.9 / 3.5 | **3.9** / 26 | 333 / 930 |
-| `DrrScheduler` | 2.7 / 2.9 | 12 / 20 | 523 / 835 |
-| `ExactDrrScheduler`, 1 round | 2.7 / 2.9 | 13 / 18 | 470 / 831 |
-| `ExactDrrScheduler`, 16 rounds | **1.9** / 3.0 | 4.4 / 18 | **257** / 686 |
+| Round robin | 2.0 / 13 / 10 | 9.3 / 285 / 24 | 293 / 3,814 / 2,216 |
+| `WheelScheduler` | 1.8 / 7.3 / 24 | 2.3 / 35 / 240 | 5.0 / 2,493 / 4,302 |
+| `DrrScheduler`, 16 rounds, the default | 2.0 / 11 / 12 | 7.6 / 61 / 225 | 51 / 2,475 / 3,900 |
+| `ExactDrrScheduler`, 1 round | 2.0 / 11 / 12 | 8.6 / 66 / 84 | 174 / 2,300 / 3,010 |
+| `ExactDrrScheduler`, 16 rounds | 1.8 / **6.1** / 17 | 3.4 / **18** / 123 | 30 / **2,249** / 3,353 |
 
-- With one round, the two rules of DRR give nearly the same latency. With 16, the published rule is much better for the
-  popular flows. Most flows have one message at a time here. With `DrrScheduler`, a flow without debt sends that at its
-  first turn, whatever its weight. With the published rule, it has to wait until its quantums cover the message, which
-  takes a popular flow fewer rounds.
-- It also favors small messages, which are covered sooner. That is part of the gain, but not all: with messages of one
-  size, the popular flows' latency at load 0.95 is 3.2 instead of 8.1.
+- With one round, the two rules of DRR give nearly the same latency. With 16, the published rule has a much lower p99
+  for the popular flows, except in bursts. Most flows have one message at a time here. With `DrrScheduler`, a flow
+  without debt sends that at its first turn, whatever its weight. With the published rule, it has to wait until its
+  quantums cover the message, which takes a popular flow fewer rounds.
+- The wheel has the lowest p50 of the popular flows, but not the lowest p99.
+- In bursts, a message waits for every flow at once, and the p99 of the popular flows is much the same with all of the
+  weighted schedulers. The p50 is where they differ.
+- The published rule also favors small messages, which are covered sooner. That is part of the gain, but not all: with
+  messages of one size, the p99 of the popular flows at load 0.95 is 13 instead of 41.
 - When the popular flows compete with others that always have more to send, as in the table before, the rules differ
   little.
 
@@ -181,39 +182,47 @@ flows' messages / of the others':
 change at once. There is one trade for each 1,000 sends, most of them in 20 warrants, and those are replaced by others
 three times. Each of them trades about every 23,500 sends.
 
-Mean latency, in sends, of the warrants that trade now: for how long a newer price has been waiting. Means of seeds 1 to
-8:
+The p99 / p99.9 of the latency, in sends, of the warrants that trade now: for how long a newer price has been waiting.
+They are of all that was measured with seeds 1 to 8, for which the argument is `1-8`. The p50 is not shown, as it is
+mostly 0. With round robin it is 13 at a load of 2, and 1,622 at a load of 4.
 
 | | Counts halved every | All kept, load 0.9 | Latest, load 0.9 | Latest, load 2 | Latest, load 4 |
 |---|---|---|---|---|---|
-| Round robin | | 141 | 13 | 513 | 1,829 |
-| `WheelScheduler` | never | 11 | 1.2 | 65 | 279 |
-| | 400,000 | 11 | 1.3 | 68 | 296 |
-| | 100,000 | 12 | 1.6 | 89 | 392 |
-| | 25,000 | 37 | 4.9 | 237 | 927 |
-| `DrrScheduler` | never | 22 | 9.2 | 154 | 526 |
-| | 400,000 | 23 | 9.8 | 149 | 541 |
-| | 100,000 | 28 | 12 | 219 | 763 |
-| | 25,000 | 54 | 17 | 331 | 1,274 |
+| Round robin | | 2,984 / 7,252 | 318 / 591 | 2,394 / 2,865 | 5,144 / 5,670 |
+| `WheelScheduler` | never | 118 / 2,860 | 22 / 254 | 1,365 / 2,992 | 4,373 / 6,714 |
+| | 400,000 | 125 / 2,817 | 27 / 260 | 1,344 / 2,864 | 4,280 / 6,486 |
+| | 100,000 | 188 / 2,785 | 45 / 260 | 1,309 / 2,748 | 4,184 / 6,236 |
+| | 25,000 | 915 / 3,985 | 158 / 435 | 1,958 / 2,843 | 4,809 / 6,222 |
+| `DrrScheduler` | never | 437 / 2,617 | 246 / 663 | 1,608 / 2,340 | 3,908 / 5,214 |
+| | 400,000 | 469 / 2,547 | 262 / 695 | 1,574 / 2,296 | 3,879 / 5,064 |
+| | 100,000 | 570 / 2,528 | 326 / 800 | 1,796 / 2,360 | 4,160 / 5,033 |
+| | 25,000 | 1,143 / 3,801 | 446 / 1,084 | 2,053 / 2,573 | 4,696 / 5,348 |
 
-- `WheelScheduler` gives the traded warrants the lowest latency, also when every change is kept.
-- Halving every 17 trades of a warrant that trades is no clear gain, although which warrants trade changes. Every 4 is
-  worse than never, and every one is much worse.
+- With only the latest price kept, `WheelScheduler` gives the traded warrants a p99 that is 12 to 14 times lower than
+  round robin does at a load of 0.9, if counts are halved every 400,000 sends or never. At loads of 2 and 4 it is only
+  1.8 and 1.2 times lower, and the p99.9 is no lower.
+- **Until a warrant has traded, no scheduler can know that it will.** That is much of the p99 when overloaded, as it
+  takes 23,500 sends on average until a warrant that has become popular trades for the first time. Before that, its p99
+  with the wheel is like that of a warrant that nobody trades. After it, it is 18, 3.0 and 2.2 times lower than with
+  round robin at loads of 0.9, 2 and 4. If it is known what will trade, [give the
+  weights](../README.md#weights-that-are-given) or count for it beforehand.
+- Halving every 17 trades of a warrant that trades is no clear gain, although which warrants trade changes. Every trade
+  makes the p99 higher than never in all cases.
 
 A common alternative is to conflate with a fixed hold-back time, alike for all. Time is divided into periods. The first
 change of a warrant in a period is sent at once. Those that follow are held back, and sent as one message at its end.
-What was let through is not merged any more. Mean latency of the warrants that trade now / of the others, with the
-period that is about the best for each load, and counts halved every 400,000 sends:
+What was let through is not merged any more. The p50 / p99 of the latency of the warrants that trade now, and the p99 of
+the others', with the period that is about the best for each load, and counts halved every 400,000 sends:
 
 | | Load 0.9 | Load 2 | Load 4 |
 |---|---|---|---|
-| Fixed hold-back, period of 800, 9,000 and 17,000 sends | 56 / 57 | 2,719 / 2,686 | 7,658 / 7,590 |
-| Round robin | 13 / 13 | 513 / 511 | 1,829 / 1,818 |
-| `WheelScheduler` | **1.3** / 16 | **68** / 640 | **296** / 2,195 |
-| `DrrScheduler` | 9.8 / 23 | 149 / 522 | 541 / 1,824 |
+| Fixed hold-back, period of 800, 9,000 and 17,000 sends | 0.0 / 914 / 924 | 2,116 / 8,827 / 8,822 | 7,392 / 17,170 / 17,162 |
+| Round robin | 0.0 / 318 / 322 | 13 / 2,394 / 2,397 | 1,622 / 5,144 / 5,144 |
+| `WheelScheduler` | 0.0 / 27 / 401 | 0.0 / 1,344 / 3,252 | 0.0 / 4,280 / 6,694 |
+| `DrrScheduler` | 0.0 / 262 / 584 | 0.0 / 1,574 / 2,499 | 55 / 3,879 / 5,319 |
 
-- **A fixed hold-back makes the traded warrants wait as long as those that nobody trades.** The wheel makes the others
-  wait up to 25 % longer than round robin does, for a latency of the traded ones that is 6 to 10 times lower.
+- **A fixed hold-back makes the traded warrants wait as long as those that nobody trades**, and longer than round robin
+  does. The p99 of the others is 25 to 36 % higher with the wheel than with round robin.
 - **The period has to suit the load.** With 9,000 sends at a load of 4, more is let through than can be sent, and the
   latencies grow for as long as that lasts. With 17,000 at a load of 2, they are twice what they need to be. The
   schedulers have no period: with only the latest price kept, a change is merged only if it waits because the output is
@@ -229,24 +238,24 @@ requote its warrants at once, but only those whose rounded price changes. A few 
 warrants and of the ticks. Each of 6 market makers sends 10,000 updates a second when the market is calm and 50,000 when
 it is busy.
 
-When it is busy, the mean latency of the ordinary books' messages / the longest wait of a warrant, in milliseconds.
-Means of seeds 1 to 4:
+When it is busy, the p50 / p99 of the latency of the ordinary books' messages / the longest wait of a warrant, in
+milliseconds. They are of all that was measured with seeds 1 to 4, for which the argument is `1-4`:
 
 | Messages a second | 50,000 | 100,000 | 200,000 |
 |---|---|---|---|
-| One round robin | 5,388 / 466 | 1,141 / 185 | 170 / 66 |
-| One `WheelScheduler` | 26 / 1,589 | 2.1 / 325 | 0.4 / 88 |
-| One `DrrScheduler` | 81 / 1,425 | 32 / 277 | 13 / 78 |
-| **Two classes, 80 %** | **0.07** / 1,463 | **0.02** / 280 | **0.01** / 75 |
-| Two classes, 50 % | 973 / 1,090 | 0.04 / 280 | 0.01 / 75 |
+| One round robin | 5,147 / 10,388 / 480 | 1,076 / 2,587 / 189 | 69 / 1,494 / 71 |
+| One `WheelScheduler` | 5.7 / 235 / 1,616 | 0.84 / 13 / 337 | 0.15 / 2.3 / 90 |
+| One `DrrScheduler` | 61 / 346 / 1,449 | 28 / 94 / 288 | 10 / 42 / 92 |
+| **Two classes, 80 %** | **0.06** / **0.24** / 1,497 | **0.02** / **0.05** / 291 | **0.01** / **0.02** / 78 |
+| Two classes, 50 % | 55 / 5,575 / 1,128 | 0.03 / 0.11 / 291 | 0.01 / 0.03 / 78 |
 
 - With two classes, the ordinary books do not notice how many warrants there are or how often they are quoted, nor when
   thousands of them change at once.
 - The warrants' longest wait is about the same as with one of the weighted schedulers for all.
 - A share of 50 % is too little at 50,000 messages a second, as the ordinary books need 60 %.
-- A warrant whose update waits when it trades is sent within about 0.1 ms, instead of after 18 to 520 ms with one of the
-  weighted schedulers for all.
-- With 8 market makers, more is merged, and the warrants' longest wait is up to 18 % longer.
+- A warrant whose update waits when it trades is sent soon: the p99 is at most 0.12 ms, instead of 60 to 1,365 ms with
+  one of the weighted schedulers for all.
+- With 8 market makers, more is merged, and the warrants' longest wait is up to 19 % longer.
 
 The simulations do not cover `OutputLimit` and `RateLimit`. A test runs all three parts together.
 These are synthetic flows, not recorded ones. Try it on your own before relying on a setting.

@@ -14,8 +14,8 @@
 // "Hold-back" is conflation with a fixed time, see HoldBack.hpp: the number after it is the period, in sends. If that
 // is too short for the load, what was let through queues up, and the latencies grow for as long as the simulation runs.
 //
-// The latency of a warrant is for how long receivers have lacked a price of it that is waiting: 0 if none is. It is looked
-// at at regular times, for the 20 that trade now, for the 20 that did before, and for some of the others.
+// The latency of a warrant is for how long receivers have lacked a price of it that is waiting: 0 if none is. It is
+// looked at at regular times, for the 20 that trade now, for the 20 that did before, and for some of the others.
 
 #include <algorithm>
 #include <cstddef>
@@ -45,26 +45,17 @@ constexpr double INTEREST = 500'000.0; // for how long the same warrants trade
 constexpr int INTERESTS = 4;
 constexpr double LOOK_EVERY = 100.0;
 
-struct Ages
+/** The latencies that were found, of all seeds. */
+struct Latencies
 {
-    std::vector<double> ages;
-
-    [[nodiscard]] double mean() const
-    {
-        return std::accumulate(ages.begin(), ages.end(), 0.0) / static_cast<double>(ages.size());
-    }
-
-    [[nodiscard]] double most() // of 99 %
-    {
-        const auto at = ages.begin() + static_cast<std::ptrdiff_t>(ages.size() * 99 / 100);
-        std::ranges::nth_element(ages, at);
-        return *at;
-    }
+    std::vector<double> traded;
+    std::vector<double> former;
+    std::vector<double> others;
 };
 
 /** The number is that of sends between fades, or the period of HoldBack. */
 template<typename AnyScheduler>
-void simulate(const char* const name, const std::uint64_t seed, const double load, const bool isEveryChangeKept,
+void simulate(Latencies& latencies, const std::uint64_t seed, const double load, const bool isEveryChangeKept,
               const double number, AnyScheduler scheduler)
 {
     constexpr bool IS_HOLD_BACK = std::is_same_v<AnyScheduler, HoldBack>;
@@ -92,9 +83,6 @@ void simulate(const char* const name, const std::uint64_t seed, const double loa
     }
 
     std::vector<std::deque<double>> waiting(WARRANTS); // since when, or only the first if the latest replaces it
-    Ages ofTraded;
-    Ages ofFormer;
-    Ages ofOthers;
     double nextMove = random.interval(load / PER_UNDERLYING);
     double nextTrade = random.interval(TRADE_RATE);
     double nextFade = fadeEvery > 0.0 ? fadeEvery : NEVER;
@@ -170,17 +158,17 @@ void simulate(const char* const name, const std::uint64_t seed, const double loa
             }
             else
             {
-                const auto look = [&](Ages& at, const Key warrant) {
-                    at.ages.push_back(waiting[warrant].empty() ? 0.0 : event - waiting[warrant].front());
+                const auto look = [&](std::vector<double>& at, const Key warrant) {
+                    at.push_back(waiting[warrant].empty() ? 0.0 : event - waiting[warrant].front());
                 };
                 for (std::size_t i = 0; i < TRADED; ++i)
                 {
-                    look(ofTraded, traded[interest][i]);
+                    look(latencies.traded, traded[interest][i]);
                     if (interest > 0)
                     {
-                        look(ofFormer, traded[interest - 1][i]);
+                        look(latencies.former, traded[interest - 1][i]);
                     }
-                    look(ofOthers, underlyings.draw(random) * PER_UNDERLYING + anyWarrant());
+                    look(latencies.others, underlyings.draw(random) * PER_UNDERLYING + anyWarrant());
                 }
                 nextLook += LOOK_EVERY;
             }
@@ -204,16 +192,34 @@ void simulate(const char* const name, const std::uint64_t seed, const double loa
         }
         now += 1.0;
     }
-    std::printf("%-12s %-9.0f %8.0f %8.0f   %8.0f %8.0f   %8.0f %8.0f\n", name, number, ofTraded.mean(),
-                ofTraded.most(), ofFormer.mean(), ofFormer.most(), ofOthers.mean(), ofOthers.most());
+}
+
+/** Runs it with each seed, and shows the percentiles of all that was found. */
+template<typename Make>
+void show(const char* const name, const Seeds& seeds, const double load, const bool isEveryChangeKept,
+          const double number, Make&& make)
+{
+    Latencies latencies;
+    for (std::uint64_t seed = seeds.first; seed <= seeds.last; ++seed)
+    {
+        simulate(latencies, seed, load, isEveryChangeKept, number, make());
+    }
+    std::printf("%-12s %-9.0f", name, number);
+    for (auto* const values : { &latencies.traded, &latencies.former, &latencies.others })
+    {
+        const auto found = percentilesOf(std::move(*values));
+        std::printf(" %8.1f %8.1f %8.1f  ", found.p50, found.p99, found.p999);
+    }
+    std::printf("\n");
 }
 
 } // namespace
 
-// The arguments are the seed, 1 without one, and which part to run, from 1 to 4; all without one.
+// The arguments are the seed or a range of them, such as 1-8, 1 without one, and which part to run, from 1 to 4; all
+// without one.
 int main(const int argumentCount, const char* const* const arguments)
 {
-    const std::uint64_t seed = argumentCount > 1 ? std::stoull(arguments[1]) : 1;
+    const Seeds seeds(argumentCount > 1 ? arguments[1] : "1");
     const int only = argumentCount > 2 ? std::stoi(arguments[2]) : 0;
     struct Part
     {
@@ -227,22 +233,22 @@ int main(const int argumentCount, const char* const* const arguments)
         {
             continue;
         }
-        std::printf("\n%s, load %.1f\n%-22s %17s   %17s   %17s\n",
+        std::printf("\n%s, load %.1f\n%-22s %26s   %26s   %26s\n",
                     isEveryChangeKept ? "Every change is kept" : "Only the latest price is kept", load,
-                    "latency: mean, 99 %", "traded now", "traded before", "others");
-        simulate("round robin", seed, load, isEveryChangeKept, 0.0, FirstCome(WARRANTS));
+                    "latency: p50, p99, p99.9", "traded now", "traded before", "others");
+        show("round robin", seeds, load, isEveryChangeKept, 0.0, [] { return FirstCome(WARRANTS); });
         if (!isEveryChangeKept)
         {
             // About the best for loads of 0.9, 2 and 4.
             for (const double period : { 800.0, 9'000.0, 17'000.0 })
             {
-                simulate("hold-back", seed, load, isEveryChangeKept, period, HoldBack(WARRANTS, period));
+                show("hold-back", seeds, load, isEveryChangeKept, period, [=] { return HoldBack(WARRANTS, period); });
             }
         }
         for (const double fadeEvery : { 0.0, 400'000.0, 100'000.0, 25'000.0 })
         {
-            simulate("wheel", seed, load, isEveryChangeKept, fadeEvery, WheelScheduler(WARRANTS));
-            simulate("DRR", seed, load, isEveryChangeKept, fadeEvery, DrrScheduler(WARRANTS));
+            show("wheel", seeds, load, isEveryChangeKept, fadeEvery, [] { return WheelScheduler(WARRANTS); });
+            show("DRR", seeds, load, isEveryChangeKept, fadeEvery, [] { return DrrScheduler(WARRANTS); });
         }
     }
 }

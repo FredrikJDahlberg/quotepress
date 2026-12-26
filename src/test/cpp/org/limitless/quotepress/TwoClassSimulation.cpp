@@ -46,32 +46,14 @@ constexpr double PHASE = 3.0;
 constexpr double WARM_UP = 1.0; // of each phase
 constexpr double DURATION = 12.0;
 
-struct Times
+/** What was found, of all seeds. The first of each two is in a calm market and the second in a busy one. */
+struct Found
 {
-    std::vector<double> times{};
-
-    [[nodiscard]] double mean() const
-    {
-        return times.empty()
-                   ? 0.0
-                   : 1'000.0 * std::accumulate(times.begin(), times.end(), 0.0) / static_cast<double>(times.size());
-    }
-
-    [[nodiscard]] double most() // of 99 %
-    {
-        if (times.empty())
-        {
-            return 0.0;
-        }
-        const auto at = times.begin() + static_cast<std::ptrdiff_t>(times.size() * 99 / 100);
-        std::ranges::nth_element(times, at);
-        return 1'000.0 * *at;
-    }
-
-    [[nodiscard]] double longest() const
-    {
-        return times.empty() ? 0.0 : 1'000.0 * *std::ranges::max_element(times);
-    }
+    std::vector<std::vector<double>> ofOrdinary = std::vector<std::vector<double>>(2); // latencies in milliseconds
+    std::vector<std::vector<double>> ofWarrants = std::vector<std::vector<double>>(2);
+    std::vector<double> afterTrade{};
+    std::vector<double> updates{ 0.0, 0.0 }; // of warrants
+    std::vector<double> sent{ 0.0, 0.0 };
 };
 
 /** What the market makers quote. */
@@ -114,7 +96,7 @@ struct Warrants
 };
 
 template<typename AnyScheduler>
-void simulate(const char* const name, const std::uint64_t seed, const int marketMakers, const double sendRate,
+void simulate(Found& found, const std::uint64_t seed, const int marketMakers, const double sendRate,
               AnyScheduler scheduler)
 {
     Random random(seed);
@@ -134,11 +116,6 @@ void simulate(const char* const name, const std::uint64_t seed, const int market
     std::vector<std::deque<double>> changes(ORDINARY); // when they came
     std::vector<double> since(BOOKS, NEVER);           // the oldest update of a warrant that was not sent
     std::vector<double> tradedAt(BOOKS, NEVER);        // while an update of it was waiting
-    std::vector<Times> ofOrdinary(2);                  // in a calm market and in a busy one
-    std::vector<Times> ofWarrants(2);
-    Times afterTrade;
-    std::vector<double> updates(2, 0.0);
-    std::vector<double> sent(2, 0.0);
 
     const Warrants warrants(random);
     const auto isBusy = [](const double time) { return static_cast<std::size_t>(time / PHASE) % 2; };
@@ -202,7 +179,7 @@ void simulate(const char* const name, const std::uint64_t seed, const int market
                     {
                         since[key] = std::min(since[key], event);
                         scheduler.schedule(key);
-                        updates[isBusy(event)] += isMeasured(event) ? 1.0 : 0.0;
+                        found.updates[isBusy(event)] += isMeasured(event) ? 1.0 : 0.0;
                     }
                 }
                 ticks.emplace(nextTickOf(underlying, event), underlying);
@@ -219,7 +196,7 @@ void simulate(const char* const name, const std::uint64_t seed, const int market
         {
             if (isMeasured(now))
             {
-                ofOrdinary[isBusy(now)].times.push_back(now - changes[key].front());
+                found.ofOrdinary[isBusy(now)].push_back(1'000.0 * (now - changes[key].front()));
             }
             changes[key].pop_front();
             if (!changes[key].empty())
@@ -230,32 +207,51 @@ void simulate(const char* const name, const std::uint64_t seed, const int market
         }
         if (isMeasured(now))
         {
-            ofWarrants[isBusy(now)].times.push_back(now - since[key]);
-            sent[isBusy(now)] += 1.0;
+            found.ofWarrants[isBusy(now)].push_back(1'000.0 * (now - since[key]));
+            found.sent[isBusy(now)] += 1.0;
         }
         if (tradedAt[key] != NEVER)
         {
-            afterTrade.times.push_back(now - tradedAt[key]);
+            found.afterTrade.push_back(1'000.0 * (now - tradedAt[key]));
         }
         since[key] = NEVER;
         tradedAt[key] = NEVER;
     }
+}
+
+/** Runs it with each seed, and shows the percentiles of all that was found. */
+template<typename Make>
+void show(const char* const name, const Seeds& seeds, const int marketMakers, const double sendRate, Make&& make)
+{
+    Found found;
+    for (std::uint64_t seed = seeds.first; seed <= seeds.last; ++seed)
+    {
+        simulate(found, seed, marketMakers, sendRate, make());
+    }
+    double longest = 0.0;
+    for (const auto& values : found.ofWarrants)
+    {
+        longest = values.empty() ? longest : std::max(longest, *std::ranges::max_element(values));
+    }
     const auto replaced = [&](const std::size_t busy) {
-        return 100.0 * std::max(0.0, 1.0 - sent[busy] / updates[busy]);
+        return 100.0 * std::max(0.0, 1.0 - found.sent[busy] / found.updates[busy]);
     };
-    std::printf("%-22s %9.2f %8.1f %9.2f %8.1f   %8.0f %8.0f   %5.0f %% %5.0f %%   %8.1f\n", name, ofOrdinary[0].mean(),
-                ofOrdinary[0].most(), ofOrdinary[1].mean(), ofOrdinary[1].most(), ofWarrants[1].mean(),
-                std::max(ofWarrants[0].longest(), ofWarrants[1].longest()), replaced(0), replaced(1),
-                afterTrade.mean());
+    std::printf("%-20s", name);
+    for (auto* const values : { &found.ofOrdinary[0], &found.ofOrdinary[1], &found.ofWarrants[1], &found.afterTrade })
+    {
+        const auto of = percentilesOf(std::move(*values));
+        std::printf(" %8.2f %8.2f %8.2f  ", of.p50, of.p99, of.p999);
+    }
+    std::printf(" %8.0f   %5.0f %% %5.0f %%\n", longest, replaced(0), replaced(1));
 }
 
 } // namespace
 
-// The arguments are the seed, 1 without one, how many market makers, 6 without it, and which part to run, from 1 to 3;
-// all without it.
+// The arguments are the seed or a range of them, such as 1-4, 1 without one, how many market makers, 6 without it, and
+// which part to run, from 1 to 3; all without it.
 int main(const int argumentCount, const char* const* const arguments)
 {
-    const std::uint64_t seed = argumentCount > 1 ? std::stoull(arguments[1]) : 1;
+    const Seeds seeds(argumentCount > 1 ? arguments[1] : "1");
     const int marketMakers = argumentCount > 2 ? std::stoi(arguments[2]) : 6;
     const int only = argumentCount > 3 ? std::stoi(arguments[3]) : 0;
     int number = 0;
@@ -265,18 +261,21 @@ int main(const int argumentCount, const char* const* const arguments)
         {
             continue;
         }
-        std::printf("\n%d market makers, %.0f messages a second\n%-22s %18s %18s   %17s   %15s   %8s\n", marketMakers,
-                    sendRate, "", "ordinary, calm", "ordinary, busy", "warrants' wait", "replaced", "after");
-        std::printf("%-22s %9s %8s %9s %8s   %8s %8s   %7s %7s   %8s\n", "", "mean", "99 %", "mean", "99 %", "busy",
-                    "longest", "calm", "busy", "a trade");
-        simulate("one, round robin", seed, marketMakers, sendRate, FirstCome(BOOKS));
-        simulate("one, wheel", seed, marketMakers, sendRate, WheelScheduler(BOOKS));
-        simulate("one, DRR", seed, marketMakers, sendRate, DrrScheduler(BOOKS));
-        simulate("one, DRR, 64 rounds", seed, marketMakers, sendRate, DrrScheduler(BOOKS, {}, 64));
-        simulate("two classes, 80 %", seed, marketMakers, sendRate, TwoClassScheduler<>(ORDINARY, WARRANTS, 0.8));
-        simulate("two, 80 %, wheel", seed, marketMakers, sendRate,
-                 TwoClassScheduler<WheelScheduler>(ORDINARY, WARRANTS, 0.8));
-        simulate("two classes, 95 %", seed, marketMakers, sendRate, TwoClassScheduler<>(ORDINARY, WARRANTS, 0.95));
-        simulate("two classes, 50 %", seed, marketMakers, sendRate, TwoClassScheduler<>(ORDINARY, WARRANTS, 0.5));
+        std::printf("\n%d market makers, %.0f messages a second, latency in milliseconds: p50, p99, p99.9\n",
+                    marketMakers, sendRate);
+        std::printf("%-20s %26s   %26s   %26s   %26s   %8s   %15s\n", "", "ordinary, calm", "ordinary, busy",
+                    "warrants, busy", "warrants, after a trade", "longest", "replaced");
+        show("one, round robin", seeds, marketMakers, sendRate, [] { return FirstCome(BOOKS); });
+        show("one, wheel", seeds, marketMakers, sendRate, [] { return WheelScheduler(BOOKS); });
+        show("one, DRR", seeds, marketMakers, sendRate, [] { return DrrScheduler(BOOKS); });
+        show("one, DRR, 64 rounds", seeds, marketMakers, sendRate, [] { return DrrScheduler(BOOKS, {}, 64); });
+        show("two classes, 80 %", seeds, marketMakers, sendRate,
+             [] { return TwoClassScheduler<>(ORDINARY, WARRANTS, 0.8); });
+        show("two, 80 %, wheel", seeds, marketMakers, sendRate,
+             [] { return TwoClassScheduler<WheelScheduler>(ORDINARY, WARRANTS, 0.8); });
+        show("two classes, 95 %", seeds, marketMakers, sendRate,
+             [] { return TwoClassScheduler<>(ORDINARY, WARRANTS, 0.95); });
+        show("two classes, 50 %", seeds, marketMakers, sendRate,
+             [] { return TwoClassScheduler<>(ORDINARY, WARRANTS, 0.5); });
     }
 }

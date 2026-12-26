@@ -43,7 +43,7 @@ struct Settings
     double reserve = 0.1; // the share of all sends that goes to the flows alike; above 0, at most 1
     /**
      * 1 shares by count, so that popular flows wait the least. 0 treats all alike. 0.5, the square root, takes some
-     * from the popular for the others: then latency is the lowest on average, but more of the popular flows' waits.
+     * from the popular for the others, which then wait less than with 1.
      */
     double exponent = 1.0;
     double growth = 0.1;        // a rebalance is due when the counts have grown by this share
