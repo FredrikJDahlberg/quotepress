@@ -1,3 +1,6 @@
+// Copyright 2026 Fredrik Dahlberg
+// SPDX-License-Identifier: Apache-2.0
+
 // Compares WheelScheduler and DrrScheduler for order books. A book has ten price levels and keeps track of those that
 // have changed since it was last sent; a message has all of them. So the longer a book waits, the larger its message,
 // but the fewer bytes each change takes.

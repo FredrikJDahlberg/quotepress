@@ -1,3 +1,6 @@
+// Copyright 2026 Fredrik Dahlberg
+// SPDX-License-Identifier: Apache-2.0
+
 #pragma once
 
 #include <algorithm>
@@ -8,7 +11,7 @@ namespace org::limitless::quotepress {
 /**
  * How many bytes may be on their way out at once. What is in the output queue can no longer be replaced, so the queue
  * should be short, but never empty while messages wait. This finds the length by itself: it grows when the output ran
- * dry, and shrinks by what was never used, as Linux does for network cards (byte queue limits). An
+ * dry, and shrinks by what was never used, as Linux does for network cards (byte queue limits). A
  * message may be sent while there is any room, so the last one can go beyond the limit.
  */
 class OutputLimit

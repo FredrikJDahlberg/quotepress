@@ -78,7 +78,11 @@ FetchContent_MakeAvailable(quotepress)
 target_link_libraries(your_program PRIVATE quotepress::quotepress)
 ```
 
-Or add `src/main/cpp` to the include path. It needs a compiler with C++20.
+Or install it with `cmake --install`, see [Build](#build), and use `find_package(quotepress 0.1 REQUIRED)`. Or add
+`src/main/cpp` to the include path.
+
+It needs a compiler with C++20. It is tested with GCC and Clang on Linux, and with Apple Clang on macOS, but not with
+MSVC.
 
 ### Good to know
 
@@ -683,6 +687,15 @@ ctest --test-dir cmake-build-release
 ```
 
 `-DQUOTEPRESS_SANITIZE=ON` adds the address and undefined behavior sanitizers, and asserts. The tests fetch GoogleTest.
+
+To install the headers and the CMake package, without building the tests:
+
+```sh
+cmake -S . -B cmake-build-install -DQUOTEPRESS_BUILD_TESTS=OFF
+cmake --install cmake-build-install --prefix /where/to/install
+```
+
+See [CHANGELOG.md](CHANGELOG.md) for what has changed, and [CONTRIBUTING.md](CONTRIBUTING.md) for how to contribute.
 
 ## References
 
