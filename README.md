@@ -292,7 +292,7 @@ market](docs/simulations.md#a-market-that-was-measured).
 three classes, and 131 ms with one `DrrScheduler` for all. See [the
 simulation](docs/simulations.md#stocks-futures-options-and-warrants-three-classes).
 
-A send takes 16 to 53 ns on an Apple M1 Pro with up to 100,000 flows, without making the message. See
+A send takes 16 to 52 ns on an Apple M1 Pro with up to 100,000 flows, without making the message. See
 [the measurements](docs/performance.md).
 
 ## More to read
